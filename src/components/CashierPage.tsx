@@ -12,6 +12,7 @@ import {
 import { PaymentMethod, Transaction, UserProfile, SiteSettings } from '../types';
 import { playClickSound, playSuccessSound, playErrorSound } from '../utils/audio';
 import { useLanguage } from '../i18n/LanguageContext';
+import { PaymentLogoBadge } from './PaymentLogos';
 
 interface CashierPageProps {
   mode: 'deposit' | 'withdraw';
@@ -52,69 +53,13 @@ const DEFAULT_WITHDRAW_NOTICE_BN =
 const normalizeText = (value?: string) => (value || '').replace(/\s+/g, ' ').trim();
 
 const MethodLogo: React.FC<{ method: PaymentMethod }> = ({ method }) => {
-  if (method === 'বিকাশ') {
-    return (
-      <div className="w-11 h-11 rounded-xl bg-[#E2136E] flex items-center justify-center shrink-0 shadow-sm">
-        <svg viewBox="0 0 32 32" className="w-6 h-6" fill="none" aria-hidden="true">
-          <path d="M16 5L11.5 14.5L18.5 17.2L16 5Z" fill="#FFFFFF" />
-          <path d="M11.5 14.5L7 23L18.5 17.2L11.5 14.5Z" fill="#FDE2EE" />
-          <path d="M18.5 17.2L26 11.5L16 5L18.5 17.2Z" fill="#F9B8D4" />
-          <path d="M18.5 17.2L21.5 27L11.5 14.5L18.5 17.2Z" fill="#FFFFFF" opacity="0.92" />
-        </svg>
-      </div>
-    );
-  }
-  if (method === 'নগদ') {
-    return (
-      <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#F7941D] to-[#D9381E] flex items-center justify-center shrink-0 shadow-sm">
-        <svg viewBox="0 0 32 32" className="w-6 h-6" fill="none" aria-hidden="true">
-          <circle cx="16" cy="17" r="8.5" stroke="#FFFFFF" strokeWidth="2.4" />
-          <path
-            d="M12.5 20V13.5L19.5 20V13.5"
-            stroke="#FFFFFF"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path d="M16 5.5C17.2 6.8 17.6 8.2 16 9.3C14.4 8.2 14.8 6.8 16 5.5Z" fill="#FFF3C4" />
-        </svg>
-      </div>
-    );
-  }
-  if (method === 'রকেট') {
-    return (
-      <div className="w-11 h-11 rounded-xl bg-[#8C3494] flex items-center justify-center shrink-0 shadow-sm">
-        <svg viewBox="0 0 32 32" className="w-6 h-6" fill="none" aria-hidden="true">
-          <path
-            d="M16 5C19.8 8.2 21.5 13 21.5 17.5L16 21.5L10.5 17.5C10.5 13 12.2 8.2 16 5Z"
-            fill="#FFFFFF"
-          />
-          <circle cx="16" cy="13.5" r="2.2" fill="#8C3494" />
-          <path d="M10.5 17.5L7.5 21.5L12 20L10.5 17.5Z" fill="#E9D5FF" />
-          <path d="M21.5 17.5L24.5 21.5L20 20L21.5 17.5Z" fill="#E9D5FF" />
-          <path d="M14 22.5L16 27L18 22.5H14Z" fill="#FDE68A" />
-        </svg>
-      </div>
-    );
-  }
-  if (method === 'উপায়') {
-    return (
-      <div className="w-11 h-11 rounded-xl bg-[#0077C8] flex items-center justify-center shrink-0 shadow-sm">
-        <svg viewBox="0 0 32 32" className="w-6 h-6" fill="none" aria-hidden="true">
-          <path
-            d="M10 9V17.2C10 20.6 12.7 23.2 16 23.2C19.3 23.2 22 20.6 22 17.2V9"
-            stroke="#FFD200"
-            strokeWidth="3.2"
-            strokeLinecap="round"
-          />
-          <circle cx="22" cy="9" r="2" fill="#FFFFFF" />
-        </svg>
-      </div>
-    );
-  }
+  if (method === 'বিকাশ') return <PaymentLogoBadge brand="bkash" size="lg" />;
+  if (method === 'নগদ') return <PaymentLogoBadge brand="nagad" size="lg" />;
+  if (method === 'রকেট') return <PaymentLogoBadge brand="rocket" size="lg" />;
+  if (method === 'উপায়') return <PaymentLogoBadge brand="upay" size="lg" />;
   return (
-    <div className="w-11 h-11 rounded-xl bg-emerald-600 flex items-center justify-center shrink-0 shadow-sm">
-      <Landmark className="w-5 h-5 text-white" />
+    <div className="w-12 h-12 rounded-xl bg-emerald-600 flex items-center justify-center shrink-0 shadow-sm">
+      <Landmark className="w-6 h-6 text-white" />
     </div>
   );
 };
