@@ -33,7 +33,7 @@ import {
   fetchTransactionsByIdsFromFirestore,
   subscribeSiteSettings,
 } from './services/firestoreSync';
-import { setMuted, playClickSound, playSuccessSound } from './utils/audio';
+import { setMuted } from './utils/audio';
 import { resolveEffectiveWinRate, setRuntimeEffectiveWinRate } from './utils/winRate';
 import { MINI_GAMES } from './data/gamesData';
 import { Header } from './components/Header';
@@ -400,10 +400,8 @@ export default function App() {
     const next = !vipUnlocked;
     persistVipState(next);
     if (next) {
-      playSuccessSound();
       navigateTo('more-games');
     } else {
-      playClickSound();
       if (activeTab === 'vip-club' || activeTab === 'more-games') {
         navigateTo('home');
       }
@@ -720,7 +718,6 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  playClickSound();
                   navigateTo('home');
                 }}
                 className="py-2.5 sm:py-3 px-4 rounded-xl text-sm sm:text-base font-black transition-all flex items-center justify-center gap-2 cursor-pointer bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] text-slate-950 shadow-sm shadow-amber-500/20"
@@ -732,7 +729,6 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  playClickSound();
                   navigateTo('quiz');
                 }}
                 className="py-2.5 sm:py-3 px-4 rounded-xl text-sm sm:text-base font-black transition-all flex items-center justify-center gap-2 cursor-pointer bg-transparent text-slate-300 hover:bg-white/6 hover:text-amber-200"
@@ -755,7 +751,6 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      playClickSound();
                       navigateTo('more-games');
                     }}
                     className="px-7 py-3 rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm shadow-md shadow-amber-500/20 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
@@ -791,7 +786,6 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    playClickSound();
                     navigateTo('home');
                   }}
                   className="py-2.5 sm:py-3 px-4 rounded-xl text-sm sm:text-base font-black transition-all flex items-center justify-center gap-2 cursor-pointer text-slate-300 hover:bg-white/6 hover:text-amber-200"
@@ -802,7 +796,6 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    playClickSound();
                     navigateTo('quiz');
                   }}
                   className="py-2.5 sm:py-3 px-4 rounded-xl text-sm sm:text-base font-black transition-all flex items-center justify-center gap-2 cursor-pointer bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] text-slate-950 shadow-sm shadow-amber-500/20"
@@ -815,7 +808,6 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  playClickSound();
                   navigateTo('home');
                 }}
                 className="self-start px-3.5 py-2 rounded-xl bg-[#121826] border border-white/10 hover:border-amber-400/40 text-slate-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"

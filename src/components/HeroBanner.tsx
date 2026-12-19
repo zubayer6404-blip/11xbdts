@@ -1,6 +1,5 @@
 import React from 'react';
 import { ArrowRight, CheckCircle2 } from 'lucide-react';
-import { playClickSound } from '../utils/audio';
 import { useLanguage } from '../i18n/LanguageContext';
 import heroBannerImg from '../assets/images/halal_play_hero_banner_1794072345567.jpg';
 
@@ -53,7 +52,6 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
             <button
               type="button"
               onClick={() => {
-                playClickSound();
                 onOpenRegister();
               }}
               className="px-6 sm:px-7 py-3 sm:py-3.5 bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 text-slate-950 font-black text-sm sm:text-base rounded-xl shadow-lg shadow-amber-500/25 active:scale-95 transition-all inline-flex items-center gap-2 cursor-pointer"

@@ -1,7 +1,6 @@
 import React from 'react';
 import { Play } from 'lucide-react';
 import { MiniGame } from '../types';
-import { playClickSound } from '../utils/audio';
 import { useLanguage, getLocalizedGame } from '../i18n/LanguageContext';
 
 interface GameCardProps {
@@ -17,7 +16,6 @@ export const GameCard: React.FC<GameCardProps> = ({ game, onPlay }) => {
   return (
     <div
       onClick={() => {
-        playClickSound();
         onPlay(game);
       }}
       className="group relative bg-[#121826] border border-white/10 rounded-2xl overflow-hidden shadow-md shadow-black/30 hover:shadow-xl hover:shadow-amber-500/10 hover:border-amber-400/55 hover:-translate-y-0.5 transition-all duration-200 cursor-pointer flex flex-col"

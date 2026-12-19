@@ -1,7 +1,6 @@
 import React from 'react';
 import { Home, BookOpen, CircleDollarSign, ArrowDownToLine, User, Headphones } from 'lucide-react';
 import { ActiveTab } from '../types';
-import { playClickSound } from '../utils/audio';
 import { useLanguage } from '../i18n/LanguageContext';
 
 interface BottomNavProps {
@@ -72,7 +71,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               key={item.id}
               type="button"
               onClick={() => {
-                playClickSound();
                 item.action();
               }}
               className={`flex flex-col items-center justify-center py-1.5 px-0.5 rounded-xl text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${

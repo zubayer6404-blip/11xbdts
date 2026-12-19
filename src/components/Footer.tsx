@@ -1,7 +1,6 @@
 import React from 'react';
 import { Gift, CircleDollarSign, Headphones, BookOpen, Home } from 'lucide-react';
 import { ActiveTab } from '../types';
-import { playClickSound } from '../utils/audio';
 import { DEFAULT_SITE_LOGO_URL } from '../utils/storage';
 import { PaymentLogoStrip } from './PaymentLogos';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -52,7 +51,6 @@ export const Footer: React.FC<FooterProps> = ({
             <button
               type="button"
               onClick={() => {
-                playClickSound();
                 onNavigate('home');
               }}
               className="text-left hover:text-amber-300 flex items-center gap-1.5 cursor-pointer transition-colors"
@@ -62,7 +60,6 @@ export const Footer: React.FC<FooterProps> = ({
             <button
               type="button"
               onClick={() => {
-                playClickSound();
                 onNavigate('quiz');
               }}
               className="text-left hover:text-amber-300 flex items-center gap-1.5 cursor-pointer transition-colors"
@@ -72,7 +69,6 @@ export const Footer: React.FC<FooterProps> = ({
             <button
               type="button"
               onClick={() => {
-                playClickSound();
                 onOpenDeposit();
               }}
               className="text-left hover:text-amber-300 flex items-center gap-1.5 cursor-pointer transition-colors"
@@ -82,7 +78,6 @@ export const Footer: React.FC<FooterProps> = ({
             <button
               type="button"
               onClick={() => {
-                playClickSound();
                 onOpenWithdraw();
               }}
               className="text-left hover:text-amber-300 flex items-center gap-1.5 cursor-pointer transition-colors"
@@ -92,7 +87,6 @@ export const Footer: React.FC<FooterProps> = ({
             <button
               type="button"
               onClick={() => {
-                playClickSound();
                 onOpenSupport();
               }}
               className="text-left hover:text-amber-300 flex items-center gap-1.5 cursor-pointer transition-colors"
@@ -102,7 +96,6 @@ export const Footer: React.FC<FooterProps> = ({
             <button
               type="button"
               onClick={() => {
-                playClickSound();
                 onNavigate('promotions');
               }}
               className="text-left hover:text-amber-300 flex items-center gap-1.5 cursor-pointer transition-colors"

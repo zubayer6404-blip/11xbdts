@@ -13,7 +13,6 @@ import {
   Check,
 } from 'lucide-react';
 import { ActiveTab, UserProfile } from '../types';
-import { playClickSound } from '../utils/audio';
 import { DEFAULT_SITE_LOGO_URL } from '../utils/storage';
 import { useLanguage, AppLanguage } from '../i18n/LanguageContext';
 
@@ -67,7 +66,6 @@ export const Header: React.FC<HeaderProps> = ({
   }, [langMenuOpen]);
 
   const handleLogoClick = () => {
-    playClickSound();
     tapCountRef.current += 1;
     if (tapTimerRef.current) {
       window.clearTimeout(tapTimerRef.current);
@@ -93,7 +91,6 @@ export const Header: React.FC<HeaderProps> = ({
   ];
 
   const handleSelectLanguage = (nextLang: AppLanguage) => {
-    playClickSound();
     setLang(nextLang);
     setLangMenuOpen(false);
   };
@@ -128,7 +125,6 @@ export const Header: React.FC<HeaderProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => {
-                  playClickSound();
                   onNavigate(item.id);
                 }}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
@@ -151,7 +147,6 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  playClickSound();
                   onNavigate('deposit');
                 }}
                 className="px-2.5 sm:px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 font-black text-xs sm:text-[13px] flex items-center gap-1 cursor-pointer tabular-nums hover:bg-amber-500/25 transition-colors whitespace-nowrap shrink-0"
@@ -163,7 +158,6 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  playClickSound();
                   onOpenProfile();
                 }}
                 className="px-2 sm:px-3 py-2 rounded-xl bg-white/8 hover:bg-white/14 border border-white/10 text-slate-100 font-bold text-xs flex items-center gap-1.5 cursor-pointer max-w-[85px] sm:max-w-[140px] transition-colors"
@@ -175,7 +169,6 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  playClickSound();
                   onLogout();
                 }}
                 title={isEn ? 'Logout' : 'লগআউট'}
@@ -190,7 +183,6 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  playClickSound();
                   onOpenAuth('login');
                 }}
                 className="min-h-[42px] sm:min-h-[40px] px-3.5 sm:px-5 py-2 rounded-xl border border-amber-400/50 bg-[#182235] hover:bg-[#1F2C43] text-amber-100 font-black text-[12px] sm:text-xs tracking-wide transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
@@ -200,7 +192,6 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  playClickSound();
                   onOpenAuth('register');
                 }}
                 className="min-h-[42px] sm:min-h-[40px] px-3.5 sm:px-5 py-2 rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 text-slate-950 font-black text-[12px] sm:text-xs tracking-wide shadow-md shadow-amber-500/25 transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
@@ -215,7 +206,6 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={() => {
-                playClickSound();
                 setLangMenuOpen((prev) => !prev);
               }}
               aria-label={isEn ? 'Select Language' : 'ভাষা নির্বাচন করুন'}
