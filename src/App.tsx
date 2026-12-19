@@ -1,0 +1,1115 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { ArrowLeft, ChevronDown, EyeOff, Gamepad2, HelpCircle, Lock } from 'lucide-react';
+import {
+  UserProfile,
+  Transaction,
+  PaymentMethod,
+  MiniGame,
+  ActiveTab,
+  SiteSettings,
+} from './types';
+import {
+  getStoredUser,
+  saveUser,
+  syncAccountProfile,
+  getStoredTransactions,
+  saveTransactions,
+  getStoredSoundPreference,
+  getSavedLoginCredentials,
+  saveLoginCredentials,
+  promptBrowserSaveAccount,
+  getStoredSiteSettings,
+  saveSiteSettings,
+  getEffectiveGames,
+} from './utils/storage';
+import { auth } from './firebase';
+import {
+  recordGameUpdateInFirestore,
+  submitDepositInFirestore,
+  submitWithdrawalInFirestore,
+  subscribePlayerCloudState,
+  fetchPlayerProfileFromFirestore,
+  fetchTransactionsByIdsFromFirestore,
+  subscribeSiteSettings,
+} from './services/firestoreSync';
+import { setMuted, playClickSound, playSuccessSound } from './utils/audio';
+import { resolveEffectiveWinRate, setRuntimeEffectiveWinRate } from './utils/winRate';
+import { MINI_GAMES } from './data/gamesData';
+import { Header } from './components/Header';
+import { LiveTicker } from './components/LiveTicker';
+import { HeroBanner } from './components/HeroBanner';
+import { GameCard } from './components/GameCard';
+import { GamePlayModal } from './components/GamePlayModal';
+import { CashierPage } from './components/CashierPage';
+import { PromotionsView } from './components/PromotionsView';
+import { AdminPanel } from './components/AdminPanel';
+import { SupportPage } from './components/SupportPage';
+import { LoginPage } from './components/LoginPage';
+import { BottomNav } from './components/BottomNav';
+import { Footer } from './components/Footer';
+import { ProfileView } from './components/ProfileView';
+import { RegisterPage } from './components/RegisterPage';
+import { SavePasswordPopup } from './components/SavePasswordPopup';
+import { GameProviders } from './components/GameProviders';
+import { ExternalPortalView } from './components/ExternalPortalView';
+import { useLanguage, getLocalizedGame } from './i18n/LanguageContext';
+
+const VIP_SESSION_KEY = 'pp_vip_unlocked';
+
+const TAB_PATHS: Partial<Record<ActiveTab, string>> = {
+  home: '/',
+  quiz: '/quiz',
+  'more-games': '/more-games',
+  login: '/login',
+  deposit: '/deposit',
+  withdraw: '/withdraw',
+  promotions: '/promotions',
+  support: '/support',
+  profile: '/profile',
+  register: '/register',
+  admin: '/admin',
+  'vip-club': '/vip-club',
+};
+
+const TAB_TITLES: Partial<Record<ActiveTab, string>> = {
+  home: '11xbdts - ক্যাজুয়াল মোবাইল গেমস ও সাধারণ জ্ঞান কুইজ',
+  quiz: 'সাধারণ জ্ঞান কুইজ - 11xbdts',
+  'more-games': 'আরো গেমস - 11xbdts',
+  login: 'অ্যাকাউন্ট লগইন - 11xbdts',
+  deposit: 'ওয়ালেট টপ-আপ - 11xbdts',
+  withdraw: 'টাকা উত্তোলন - 11xbdts',
+  promotions: 'বোনাস ও অফার - 11xbdts',
+  support: '২৪/৭ সাপোর্ট - 11xbdts',
+  profile: 'আমার প্রোফাইল - 11xbdts',
+  register: 'নতুন একাউন্ট খুলুন - 11xbdts',
+  admin: 'অ্যাডমিন প্যানেল - 11xbdts',
+  'vip-club': 'VIP স্পেশাল জোন - 11xbdts',
+  game: 'গেম প্লে - 11xbdts',
+};
+
+function parseRoute(pathname: string): { tab: ActiveTab; gameId: string | null } {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean.startsWith('/game/')) {
+    const gameId = decodeURIComponent(clean.slice('/game/'.length));
+    return { tab: gameId ? 'game' : 'home', gameId: gameId || null };
+  }
+  const matched = (Object.entries(TAB_PATHS) as [ActiveTab, string][]).find(
+    ([, path]) => path === clean
+  );
+  if (matched) {
+    return { tab: matched[0], gameId: null };
+  }
+  return { tab: 'home', gameId: null };
+}
+
+function getPathForTab(tab: ActiveTab): string {
+  return TAB_PATHS[tab] || '/';
+}
+
+function readInitialVipState(): boolean {
+  if (typeof window === 'undefined') return false;
+  const route = parseRoute(window.location.pathname);
+  const foundGame = route.gameId ? MINI_GAMES.find((g) => g.id === route.gameId) : null;
+  if (route.tab === 'vip-club' || route.tab === 'more-games' || foundGame?.isHidden) {
+    try {
+      sessionStorage.setItem(VIP_SESSION_KEY, '1');
+    } catch {
+      // ignore
+    }
+    return true;
+  }
+  try {
+    return sessionStorage.getItem(VIP_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function mergeTransactionsList(
+  prev: Transaction[],
+  incoming: Transaction[]
+): Transaction[] {
+  if (incoming.length === 0) return prev;
+  const incomingMap = new Map<string, Transaction>();
+  for (const tx of incoming) {
+    incomingMap.set(tx.id, tx);
+  }
+  const updatedExisting = prev.map((t) => {
+    const upd = incomingMap.get(t.id);
+    if (!upd) return t;
+    incomingMap.delete(t.id);
+    return {
+      ...t,
+      ...upd,
+      title: upd.title || t.title,
+    };
+  });
+  const brandNew = Array.from(incomingMap.values());
+  return [...brandNew, ...updatedExisting].slice(0, 120);
+}
+
+export default function App() {
+  const { lang, isEn } = useLanguage();
+  const [user, setUser] = useState<UserProfile | null>(() => getStoredUser());
+  const [transactions, setTransactions] = useState<Transaction[]>(() => getStoredTransactions());
+  const [roundsPlayed, setRoundsPlayed] = useState<number>(0);
+  const [vipUnlocked, setVipUnlocked] = useState<boolean>(() => readInitialVipState());
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (typeof window === 'undefined') return 'home';
+    const parsed = parseRoute(window.location.pathname);
+    if (parsed.tab === 'game' && parsed.gameId) {
+      const initialGames = getEffectiveGames(MINI_GAMES, getStoredSiteSettings().gameOverrides);
+      const found = initialGames.find((g) => g.id === parsed.gameId);
+      if (found) return 'game';
+      return 'home';
+    }
+    return parsed.tab;
+  });
+
+  const [activeGame, setActiveGame] = useState<MiniGame | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const { gameId } = parseRoute(window.location.pathname);
+    if (!gameId) return null;
+    const initialGames = getEffectiveGames(MINI_GAMES, getStoredSiteSettings().gameOverrides);
+    return initialGames.find((g) => g.id === gameId) || null;
+  });
+
+  const lastNonGameTabRef = useRef<ActiveTab>('home');
+  const pendingReturnGameRef = useRef<MiniGame | null>(null);
+  const userRef = useRef<UserProfile | null>(user);
+  userRef.current = user;
+  const depositLockRef = useRef<boolean>(false);
+  const withdrawLockRef = useRef<boolean>(false);
+
+  const [pendingSaveCreds, setPendingSaveCreds] = useState<{
+    identifier: string;
+    password: string;
+    displayName?: string;
+  } | null>(null);
+
+  const [soundEnabled] = useState(() => getStoredSoundPreference());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => getStoredSiteSettings());
+  const effectiveGames = React.useMemo(
+    () => getEffectiveGames(MINI_GAMES, siteSettings.gameOverrides),
+    [siteSettings.gameOverrides]
+  );
+  const effectiveGamesRef = useRef<MiniGame[]>(effectiveGames);
+  effectiveGamesRef.current = effectiveGames;
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+
+  const persistVipState = (next: boolean) => {
+    setVipUnlocked(next);
+    try {
+      if (next) {
+        sessionStorage.setItem(VIP_SESSION_KEY, '1');
+      } else {
+        sessionStorage.removeItem(VIP_SESSION_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUser(fbUser);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeSiteSettings((next) => {
+      setSiteSettings(next);
+      saveSiteSettings(next);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    setMuted(!soundEnabled);
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    saveUser(user);
+    syncAccountProfile(user);
+  }, [user]);
+
+  useEffect(() => {
+    saveTransactions(transactions);
+  }, [transactions]);
+
+  const pendingTxKey = user
+    ? transactions
+        .filter((t) => t.userId === user.id && t.status === 'PENDING')
+        .map((t) => t.id)
+        .join(',')
+    : '';
+
+  useEffect(() => {
+    const effective = resolveEffectiveWinRate(user?.customWinRate ?? null, siteSettings);
+    setRuntimeEffectiveWinRate(effective);
+  }, [user?.customWinRate, siteSettings.globalWinRateEnabled, siteSettings.globalWinRatePercent]);
+
+  useEffect(() => {
+    if (!user) return;
+    const pendingIds = pendingTxKey ? pendingTxKey.split(',') : [];
+    const unsub = subscribePlayerCloudState(
+      user.id,
+      pendingIds,
+      (cloud) => {
+        if (!cloud.exists) return;
+        setUser((prev) => {
+          if (!prev || prev.id !== user.id) return prev;
+          const nextCustomWr =
+            typeof cloud.customWinRate === 'number' ? cloud.customWinRate : null;
+          const prevCustomWr =
+            typeof prev.customWinRate === 'number' ? prev.customWinRate : null;
+          if (
+            prev.balance === cloud.balance &&
+            prev.totalEarnings === cloud.totalEarnings &&
+            prevCustomWr === nextCustomWr
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            balance: cloud.balance,
+            totalEarnings: Math.max(prev.totalEarnings, cloud.totalEarnings),
+            customWinRate: nextCustomWr,
+          };
+        });
+      },
+      (cloudTx) => {
+        setTransactions((prev) => mergeTransactionsList(prev, [cloudTx]));
+      }
+    );
+    return () => unsub();
+  }, [user?.id, pendingTxKey]);
+
+  useEffect(() => {
+    if (activeGame) {
+      document.title = `${getLocalizedGame(activeGame, lang).title} - 11xbdts`;
+    } else if (isEn) {
+      const EN_TITLES: Partial<Record<ActiveTab, string>> = {
+        home: '11xbdts - Casual Mobile Games & Trivia Quiz',
+        quiz: 'General Knowledge Quiz - 11xbdts',
+        'more-games': 'More Games - 11xbdts',
+        login: 'Member Login - 11xbdts',
+        deposit: 'Wallet Deposit - 11xbdts',
+        withdraw: 'Withdraw Funds - 11xbdts',
+        promotions: 'Bonuses & Offers - 11xbdts',
+        support: '24/7 Customer Support - 11xbdts',
+        profile: 'My Profile - 11xbdts',
+        register: 'Create Account - 11xbdts',
+        admin: 'Admin Panel - 11xbdts',
+        'vip-club': 'VIP Special Zone - 11xbdts',
+        game: 'Game Play - 11xbdts',
+      };
+      document.title = EN_TITLES[activeTab] || '11xbdts';
+    } else {
+      document.title = TAB_TITLES[activeTab] || '11xbdts';
+    }
+  }, [activeTab, activeGame, lang, isEn]);
+
+  const navigateTo = React.useCallback((tab: ActiveTab, replace = false) => {
+    const normalizedTab: ActiveTab = tab === 'game' ? 'home' : tab;
+    if (normalizedTab === 'vip-club' || normalizedTab === 'more-games') {
+      persistVipState(true);
+    }
+    if (normalizedTab !== 'login' && normalizedTab !== 'register') {
+      pendingReturnGameRef.current = null;
+    }
+    lastNonGameTabRef.current = normalizedTab;
+    setActiveGame(null);
+    setActiveTab(normalizedTab);
+    const targetPath = getPathForTab(normalizedTab);
+    if (window.location.pathname !== targetPath) {
+      if (replace) {
+        window.history.replaceState({ tab: normalizedTab }, '', targetPath);
+      } else {
+        window.history.pushState({ tab: normalizedTab }, '', targetPath);
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const { tab, gameId } = parseRoute(window.location.pathname);
+      if (tab === 'vip-club' || tab === 'more-games') {
+        persistVipState(true);
+      }
+      if (gameId) {
+        const found = effectiveGamesRef.current.find((g) => g.id === gameId) || null;
+        if (found) {
+          if (found.isHidden) persistVipState(true);
+          setActiveGame(found);
+          setActiveTab('game');
+          return;
+        }
+      }
+      setActiveGame(null);
+      const nextTab = tab === 'game' ? 'home' : tab;
+      setActiveTab(nextTab);
+      lastNonGameTabRef.current = nextTab;
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleOpenAuthModal = (mode: 'login' | 'register' = 'login') => {
+    navigateTo(mode === 'register' ? 'register' : 'login');
+  };
+
+  const openGameRoute = (selected: MiniGame) => {
+    if (selected.isHidden && !vipUnlocked && activeTab !== 'more-games' && activeTab !== 'vip-club') {
+      return;
+    }
+    if (selected.isHidden) {
+      persistVipState(true);
+    }
+    if (activeTab !== 'game' && activeTab !== 'login' && activeTab !== 'register') {
+      lastNonGameTabRef.current = activeTab;
+    }
+    setActiveGame(selected);
+    setActiveTab('game');
+    const gamePath = `/game/${encodeURIComponent(selected.id)}`;
+    if (window.location.pathname !== gamePath) {
+      window.history.pushState({ tab: 'game', gameId: selected.id }, '', gamePath);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const closeGameRoute = () => {
+    setActiveGame(null);
+    const backTab =
+      lastNonGameTabRef.current === 'game' ||
+      lastNonGameTabRef.current === 'login' ||
+      lastNonGameTabRef.current === 'register'
+        ? 'home'
+        : lastNonGameTabRef.current;
+    navigateTo(backTab);
+  };
+
+  const handleSecretToggleVip = () => {
+    const next = !vipUnlocked;
+    persistVipState(next);
+    if (next) {
+      playSuccessSound();
+      navigateTo('more-games');
+    } else {
+      playClickSound();
+      if (activeTab === 'vip-club' || activeTab === 'more-games') {
+        navigateTo('home');
+      }
+    }
+  };
+
+  const handleUpdateBalance = (
+    delta: number,
+    reason: string,
+    type:
+      | 'GAME_WIN'
+      | 'GAME_LOSS'
+      | 'GAME_ENTRY'
+      | 'BET_WON'
+      | 'BET_CASHOUT'
+      | 'QUIZ_WIN'
+      | 'QUIZ_LOSS'
+  ) => {
+    const curUser = userRef.current;
+    if (!curUser) return;
+
+    const nowStr = new Date().toLocaleTimeString('bn-BD', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const txDate = `আজ, ${nowStr}`;
+    const txId = 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+
+    const isWin =
+      type === 'GAME_WIN' ||
+      type === 'BET_WON' ||
+      type === 'BET_CASHOUT' ||
+      type === 'QUIZ_WIN';
+    const isLoss = type === 'GAME_LOSS' || type === 'QUIZ_LOSS';
+    const isEntry = type === 'GAME_ENTRY';
+    const txType = type === 'QUIZ_LOSS' ? 'GAME_LOSS' : type;
+
+    const effectiveAmount = isLoss
+      ? Math.round(Math.min(Math.max(0, Math.abs(delta)), curUser.balance, 10) * 100) / 100
+      : isEntry
+        ? Math.round(Math.max(0, Math.abs(delta)) * 100) / 100
+        : Math.round(Math.max(0, delta) * 100) / 100;
+
+    const effectiveDelta = isEntry || isLoss ? -effectiveAmount : effectiveAmount;
+
+    setUser((prev) => {
+      if (!prev || prev.id !== curUser.id) return prev;
+      const clampedLossAmt = isLoss
+        ? Math.round(Math.min(Math.max(0, Math.abs(delta)), prev.balance, 10) * 100) / 100
+        : effectiveAmount;
+      const appliedDelta = isEntry
+        ? -effectiveAmount
+        : isLoss
+          ? -clampedLossAmt
+          : effectiveAmount;
+      return {
+        ...prev,
+        balance: Math.max(0, Math.round((prev.balance + appliedDelta) * 100) / 100),
+        totalEarnings:
+          isWin && effectiveAmount > 0
+            ? Math.round((prev.totalEarnings + effectiveAmount) * 100) / 100
+            : prev.totalEarnings,
+        totalBetsCount:
+          isEntry || type === 'QUIZ_WIN' || type === 'QUIZ_LOSS'
+            ? prev.totalBetsCount + 1
+            : prev.totalBetsCount,
+        winsCount: isWin && effectiveAmount > 0 ? prev.winsCount + 1 : prev.winsCount,
+        lossCount: isLoss ? prev.lossCount + 1 : prev.lossCount,
+      };
+    });
+
+    if (effectiveDelta !== 0 || isLoss) {
+      const newTx: Transaction = {
+        id: txId,
+        userId: curUser.id,
+        type: txType,
+        title: reason,
+        amount: effectiveAmount,
+        status: 'COMPLETED',
+        date: txDate,
+      };
+      setTransactions((prev) => [newTx, ...prev].slice(0, 60));
+    }
+
+    if (isWin && effectiveAmount <= 0) return;
+
+    recordGameUpdateInFirestore(curUser.id, {
+      txId,
+      type: txType,
+      title: reason,
+      amount: effectiveAmount,
+      date: txDate,
+      incrementBetCount: isEntry || type === 'QUIZ_WIN' || type === 'QUIZ_LOSS',
+    })
+      .then((res) => {
+        if (res.synced) {
+          setUser((prev) =>
+            prev && prev.id === curUser.id
+              ? {
+                  ...prev,
+                  balance: res.balance,
+                  totalEarnings: Math.max(prev.totalEarnings, res.totalEarnings),
+                }
+              : prev
+          );
+        } else if (res.reason === 'INSUFFICIENT' && typeof res.balance === 'number') {
+          setUser((prev) =>
+            prev && prev.id === curUser.id ? { ...prev, balance: res.balance! } : prev
+          );
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleDepositSubmit = async (
+    amount: number,
+    method: PaymentMethod,
+    senderPhone: string,
+    trxId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const curUser = userRef.current;
+    if (!curUser) {
+      return {
+        ok: false,
+        error: isEn ? 'Please login first.' : 'অনুগ্রহ করে প্রথমে লগইন করুন।',
+      };
+    }
+    if (depositLockRef.current) {
+      return {
+        ok: false,
+        error: isEn
+          ? 'A deposit request is already being processed. Please wait.'
+          : 'একটি ডিপোজিট রিকোয়েস্ট প্রসেস হচ্ছে, একটু অপেক্ষা করুন।',
+      };
+    }
+
+    const cleanTrxId = trxId.trim();
+    if (cleanTrxId) {
+      const isDuplicateTrx = transactions.some(
+        (t) => t.type === 'DEPOSIT' && t.trxId && t.trxId.trim().toLowerCase() === cleanTrxId.toLowerCase()
+      );
+      if (isDuplicateTrx) {
+        return {
+          ok: false,
+          error: isEn
+            ? 'A request with this TrxID has already been submitted!'
+            : 'এই ট্রানজেকশন আইডি (TrxID) দিয়ে আগেই রিকোয়েস্ট পাঠানো হয়েছে!',
+        };
+      }
+    }
+
+    depositLockRef.current = true;
+    try {
+      const nowStr = new Date().toLocaleTimeString(isEn ? 'en-US' : 'bn-BD', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const newTx: Transaction = {
+        id: 'dep_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        userId: curUser.id,
+        type: 'DEPOSIT',
+        title: isEn ? `${method} Deposit Request` : `${method} ডিপোজিট রিকোয়েস্ট`,
+        amount: Math.round(amount * 100) / 100,
+        method,
+        senderPhone,
+        ...(cleanTrxId ? { trxId: cleanTrxId } : {}),
+        status: 'PENDING',
+        date: isEn ? `Today, ${nowStr}` : `আজ, ${nowStr}`,
+      };
+      const cloudRes = await submitDepositInFirestore(curUser.id, newTx);
+      if (!cloudRes.ok) {
+        return { ok: false, error: cloudRes.error };
+      }
+      setTransactions((prev) => [newTx, ...prev]);
+      return { ok: true };
+    } finally {
+      depositLockRef.current = false;
+    }
+  };
+
+  const handleWithdrawSubmit = async (
+    amount: number,
+    method: PaymentMethod,
+    receiverPhone: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const curUser = userRef.current;
+    if (!curUser) {
+      return {
+        ok: false,
+        error: isEn ? 'Please login first.' : 'অনুগ্রহ করে প্রথমে লগইন করুন।',
+      };
+    }
+    if (withdrawLockRef.current) {
+      return {
+        ok: false,
+        error: isEn
+          ? 'A withdrawal request is already being processed. Please wait.'
+          : 'একটি উইথড্র আবেদন প্রসেস হচ্ছে, একটু অপেক্ষা করুন।',
+      };
+    }
+
+    const cleanAmount = Math.round(amount * 100) / 100;
+    if (curUser.balance < cleanAmount) {
+      return {
+        ok: false,
+        error: isEn
+          ? `Your current balance is ৳${curUser.balance.toFixed(0)} — cannot withdraw more than available balance.`
+          : `আপনার বর্তমান ব্যালেন্স ৳${curUser.balance.toFixed(0)} — এর বেশি উত্তোলন করা যাবে না।`,
+      };
+    }
+
+    withdrawLockRef.current = true;
+    try {
+      const nowStr = new Date().toLocaleTimeString(isEn ? 'en-US' : 'bn-BD', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const newTx: Transaction = {
+        id: 'wd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        userId: curUser.id,
+        type: 'WITHDRAW',
+        title: isEn ? `${method} Withdraw Request` : `${method} উইথড্র আবেদন`,
+        amount: cleanAmount,
+        method,
+        receiverPhone,
+        status: 'PENDING',
+        date: isEn ? `Today, ${nowStr}` : `আজ, ${nowStr}`,
+      };
+      const cloudRes = await submitWithdrawalInFirestore(curUser.id, newTx);
+      if (!cloudRes.ok) {
+        if (typeof cloudRes.balance === 'number') {
+          setUser((prev) =>
+            prev && prev.id === curUser.id ? { ...prev, balance: cloudRes.balance! } : prev
+          );
+        }
+        return {
+          ok: false,
+          error:
+            cloudRes.error ||
+            (isEn
+              ? 'Withdrawal request failed. Please try again.'
+              : 'উইথড্র আবেদন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।'),
+        };
+      }
+
+      setUser((prev) =>
+        prev && prev.id === curUser.id ? { ...prev, balance: cloudRes.balance } : prev
+      );
+      setTransactions((prev) => [newTx, ...prev]);
+      return { ok: true };
+    } finally {
+      withdrawLockRef.current = false;
+    }
+  };
+
+  const publicCasualGames = effectiveGames.filter(
+    (g) => g.category !== 'quiz' && !g.isHidden
+  );
+  const hiddenVipGames = effectiveGames.filter((g) => g.isHidden);
+
+  return (
+    <div className="min-h-screen bg-[#0A0E17] bg-[radial-gradient(ellipse_at_top,_rgba(245,158,11,0.08)_0%,_transparent_58%)] text-slate-100 flex flex-col font-['Hind_Siliguri',sans-serif]">
+      {/* 1. Header */}
+      <Header
+        user={user}
+        activeTab={activeTab}
+        siteName={siteSettings.siteName}
+        siteLogoUrl={siteSettings.siteLogoUrl}
+        onNavigate={navigateTo}
+        onOpenAuth={handleOpenAuthModal}
+        onOpenProfile={() => navigateTo('profile')}
+        onGoHome={() => navigateTo('home')}
+        onSecretToggleVip={handleSecretToggleVip}
+        onLogout={() => {
+          setUser(null);
+          saveUser(null);
+          setActiveGame(null);
+          setPendingSaveCreds(null);
+          persistVipState(false);
+          navigateTo('home');
+        }}
+      />
+
+      {/* 2. Live Ticker (Hidden while inside a game or live portal) */}
+      {activeTab !== 'game' && activeTab !== 'more-games' && activeTab !== 'vip-club' && (
+        <LiveTicker
+          newsEnabled={siteSettings.newsEnabled}
+          announcementText={siteSettings.announcementText}
+        />
+      )}
+
+      {/* 3. Main Multi-Page Content */}
+      <main
+        className={
+          activeTab === 'more-games' || activeTab === 'vip-club'
+            ? 'flex-1 w-full pb-16 lg:pb-0'
+            : `flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-4 sm:pt-6 space-y-5 ${
+                activeTab === 'home' ? 'pb-4 lg:pb-6' : 'pb-20 lg:pb-8'
+              }`
+        }
+      >
+        {/* HOME PAGE (/) — 10 Popular Casual Games + Quiz Switcher (Hidden Games Invisible Unless Unlocked) */}
+        {activeTab === 'home' && (
+          <>
+            <HeroBanner
+              onOpenRegister={() => navigateTo('register')}
+              isLoggedIn={Boolean(user)}
+              heroBannerUrl={siteSettings.heroBannerUrl}
+              siteName={siteSettings.siteName}
+            />
+
+            {/* Two Switcher Buttons */}
+            <div className="bg-[#121826] p-1.5 rounded-2xl border border-amber-500/25 shadow-md shadow-black/25 grid grid-cols-2 gap-2 sm:w-[340px]">
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  navigateTo('home');
+                }}
+                className="py-2.5 sm:py-3 px-4 rounded-xl text-sm sm:text-base font-black transition-all flex items-center justify-center gap-2 cursor-pointer bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] text-slate-950 shadow-sm shadow-amber-500/20"
+              >
+                <Gamepad2 className="w-4 h-4 sm:w-5 sm:h-5" />
+                <span>{isEn ? 'All Games' : 'সকল গেম'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  navigateTo('quiz');
+                }}
+                className="py-2.5 sm:py-3 px-4 rounded-xl text-sm sm:text-base font-black transition-all flex items-center justify-center gap-2 cursor-pointer bg-transparent text-slate-300 hover:bg-white/6 hover:text-amber-200"
+              >
+                <HelpCircle className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
+                <span>{isEn ? 'Quiz' : 'কুইজ'}</span>
+              </button>
+            </div>
+
+            {/* Public Casual Games Grid (10 Popular Games) */}
+            <section className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                {publicCasualGames.map((game) => (
+                  <GameCard key={game.id} game={game} onPlay={openGameRoute} />
+                ))}
+              </div>
+
+              {siteSettings.showMoreGamesButton && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      navigateTo('more-games');
+                    }}
+                    className="px-7 py-3 rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm shadow-md shadow-amber-500/20 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
+                  >
+                    <Gamepad2 className="w-4 h-4" />
+                    <span>{isEn ? 'More Games' : 'আরো গেম'}</span>
+                    <ChevronDown className="w-4 h-4 -rotate-90" />
+                  </button>
+                </div>
+              )}
+            </section>
+
+            {/* Major Game Providers & Studios Logo Strip Above Footer */}
+            <GameProviders />
+          </>
+        )}
+
+        {/* DEDICATED MORE GAMES PORTAL PAGE (/more-games & /vip-club) */}
+        {(activeTab === 'more-games' || activeTab === 'vip-club') && (
+          <ExternalPortalView
+            portalUrl={siteSettings.mainSiteUrl || 'https://11xbdt.live/'}
+            hiddenGames={hiddenVipGames}
+            onPlayGame={openGameRoute}
+            onBackHome={() => navigateTo('home')}
+          />
+        )}
+
+        {/* DEDICATED QUIZ PAGE (/quiz) — Restored 4 Quiz Cards Grid Matching All Games Format */}
+        {activeTab === 'quiz' && (
+          <section className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="bg-[#121826] p-1.5 rounded-2xl border border-amber-500/25 shadow-md shadow-black/25 grid grid-cols-2 gap-2 sm:w-[340px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    navigateTo('home');
+                  }}
+                  className="py-2.5 sm:py-3 px-4 rounded-xl text-sm sm:text-base font-black transition-all flex items-center justify-center gap-2 cursor-pointer text-slate-300 hover:bg-white/6 hover:text-amber-200"
+                >
+                  <Gamepad2 className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
+                  <span>{isEn ? 'All Games' : 'সকল গেম'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    navigateTo('quiz');
+                  }}
+                  className="py-2.5 sm:py-3 px-4 rounded-xl text-sm sm:text-base font-black transition-all flex items-center justify-center gap-2 cursor-pointer bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] text-slate-950 shadow-sm shadow-amber-500/20"
+                >
+                  <HelpCircle className="w-4 h-4 sm:w-5 sm:h-5" />
+                  <span>{isEn ? 'Quiz' : 'কুইজ'}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  navigateTo('home');
+                }}
+                className="self-start px-3.5 py-2 rounded-xl bg-[#121826] border border-white/10 hover:border-amber-400/40 text-slate-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4 text-amber-400" />
+                <span>{isEn ? 'Back to Lobby' : 'গেম লবিতে ফিরুন'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+              {effectiveGames.filter((g) => g.category === 'quiz').map((game) => (
+                <GameCard key={game.id} game={game} onPlay={openGameRoute} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* DEDICATED DEPOSIT / WITHDRAW CASHIER PAGES (/deposit, /withdraw) */}
+        {(activeTab === 'deposit' || activeTab === 'withdraw') && (
+          <CashierPage
+            mode={activeTab === 'withdraw' ? 'withdraw' : 'deposit'}
+            onSwitchMode={(m) => navigateTo(m)}
+            user={user}
+            transactions={transactions}
+            siteSettings={siteSettings}
+            onDepositSubmit={handleDepositSubmit}
+            onWithdrawSubmit={handleWithdrawSubmit}
+            onOpenAuth={() => handleOpenAuthModal('login')}
+            onBackHome={() => navigateTo('home')}
+          />
+        )}
+
+        {/* DEDICATED PROMOTIONS PAGE (/promotions) */}
+        {activeTab === 'promotions' && (
+          <PromotionsView
+            onOpenDeposit={() => navigateTo('deposit')}
+            onOpenAuth={() => handleOpenAuthModal('login')}
+            isLoggedIn={Boolean(user)}
+            onBackHome={() => navigateTo('home')}
+          />
+        )}
+
+        {/* DEDICATED SUPPORT PAGE (/support) */}
+        {activeTab === 'support' && (
+          <SupportPage
+            user={user}
+            siteSettings={siteSettings}
+            onBackHome={() => navigateTo('home')}
+          />
+        )}
+
+        {/* DEDICATED GAME PAGE (/game/:id) */}
+        {activeTab === 'game' && activeGame && (
+          <GamePlayModal
+            game={activeGame}
+            onClose={closeGameRoute}
+            user={user}
+            roundsPlayed={roundsPlayed}
+            onStartRound={() => setRoundsPlayed((prev) => prev + 1)}
+            onOpenDeposit={() => navigateTo('deposit')}
+            onUpdateBalance={(delta, reason, type) =>
+              handleUpdateBalance(delta, reason, type)
+            }
+            onOpenAuth={() => {
+              pendingReturnGameRef.current = activeGame;
+              navigateTo('login');
+            }}
+          />
+        )}
+
+        {/* DEDICATED LOGIN PAGE (/login) */}
+        {activeTab === 'login' && (
+          <LoginPage
+            siteName={siteSettings.siteName}
+            siteLogoUrl={siteSettings.siteLogoUrl}
+            onBackHome={() => navigateTo('home')}
+            onGoRegister={() => navigateTo('register')}
+            onLoginSuccess={async (loggedUser, submittedCreds) => {
+              let finalUser = loggedUser;
+              try {
+                const latest = await fetchPlayerProfileFromFirestore(loggedUser.id);
+                if (latest && latest.exists) {
+                  finalUser = {
+                    ...loggedUser,
+                    balance: latest.balance,
+                    totalEarnings: Math.max(loggedUser.totalEarnings, latest.totalEarnings),
+                  };
+                  const txIds = [
+                    ...(latest.recentTxIds || []),
+                    ...(latest.lastTxId ? [latest.lastTxId] : []),
+                  ];
+                  if (txIds.length > 0) {
+                    const syncedTxs = await fetchTransactionsByIdsFromFirestore(txIds);
+                    if (syncedTxs.length > 0) {
+                      setTransactions((prev) => mergeTransactionsList(prev, syncedTxs));
+                    }
+                  }
+                }
+              } catch {
+                // fallback to returned profile
+              }
+              setUser(finalUser);
+              if (submittedCreds && !submittedCreds.alreadySaved) {
+                const existingSaved = getSavedLoginCredentials();
+                if (
+                  !existingSaved ||
+                  existingSaved.identifier !== submittedCreds.identifier ||
+                  existingSaved.password !== submittedCreds.password
+                ) {
+                  setPendingSaveCreds({
+                    identifier: submittedCreds.identifier,
+                    password: submittedCreds.password,
+                    displayName: finalUser.name,
+                  });
+                }
+              }
+              const returnGame = pendingReturnGameRef.current;
+              pendingReturnGameRef.current = null;
+              if (returnGame) {
+                openGameRoute(returnGame);
+              } else {
+                navigateTo('home');
+              }
+            }}
+          />
+        )}
+
+        {/* DEDICATED REGISTRATION PAGE (/register) */}
+        {activeTab === 'register' && (
+          <RegisterPage
+            siteName={siteSettings.siteName}
+            siteLogoUrl={siteSettings.siteLogoUrl}
+            regBannerUrl={siteSettings.regBannerUrl}
+            onBackHome={() => navigateTo('home')}
+            onGoLogin={() => navigateTo('login')}
+            onRegisterSuccess={(newUser, regPassword, bonusTx) => {
+              setUser(newUser);
+              if (bonusTx) {
+                setTransactions((prev) => [bonusTx, ...prev]);
+              }
+              const existingSaved = getSavedLoginCredentials();
+              if (
+                !existingSaved ||
+                existingSaved.identifier !== newUser.name ||
+                existingSaved.password !== regPassword
+              ) {
+                setPendingSaveCreds({
+                  identifier: newUser.name,
+                  password: regPassword,
+                  displayName: newUser.name,
+                });
+              }
+              const returnGame = pendingReturnGameRef.current;
+              pendingReturnGameRef.current = null;
+              if (returnGame) {
+                openGameRoute(returnGame);
+              } else {
+                navigateTo('home');
+              }
+            }}
+          />
+        )}
+
+        {/* DEDICATED PROFILE PAGE (/profile) */}
+        {activeTab === 'profile' && (
+          <ProfileView
+            user={user}
+            transactions={transactions}
+            onLogout={() => {
+              setUser(null);
+              saveUser(null);
+              setPendingSaveCreds(null);
+              persistVipState(false);
+              navigateTo('home');
+            }}
+            onOpenAuth={() => handleOpenAuthModal('login')}
+            setActiveTab={(t) => navigateTo(t)}
+            onCloudSyncComplete={(balance, totalEarnings) => {
+              setUser((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      balance,
+                      totalEarnings: Math.max(prev.totalEarnings, totalEarnings),
+                    }
+                  : prev
+              );
+            }}
+            onSyncedTransactions={(syncedTxs) => {
+              setTransactions((prev) => mergeTransactionsList(prev, syncedTxs));
+            }}
+          />
+        )}
+
+        {/* DEDICATED ADMIN PANEL PAGE (/admin) */}
+        {activeTab === 'admin' && (
+          <AdminPanel
+            transactions={transactions}
+            currentUserId={user?.id || null}
+            firebaseUser={firebaseUser}
+            authReady={authReady}
+            siteSettings={siteSettings}
+            onUpdateSiteSettings={(next) => {
+              setSiteSettings(next);
+              saveSiteSettings(next);
+            }}
+            onOpenVipClub={() => navigateTo('more-games')}
+            onSyncCurrentUserBalance={(targetId, newBalance) => {
+              setUser((prev) =>
+                prev && prev.id === targetId ? { ...prev, balance: newBalance } : prev
+              );
+            }}
+            onUpdateTransactionStatus={(txId, status, approvedAmount, newTitle) => {
+              setTransactions((prev) =>
+                prev.map((t) =>
+                  t.id === txId
+                    ? {
+                        ...t,
+                        status,
+                        amount: approvedAmount ?? t.amount,
+                        title: newTitle || t.title,
+                      }
+                    : t
+                )
+              );
+            }}
+            onApproveDepositCredit={(txId, targetUserId, approvedAmount, newBalance, newTitle) => {
+              setTransactions((prev) =>
+                prev.map((t) =>
+                  t.id === txId
+                    ? {
+                        ...t,
+                        status: 'COMPLETED',
+                        amount: approvedAmount,
+                        title: newTitle,
+                      }
+                    : t
+                )
+              );
+              setUser((prev) =>
+                prev && prev.id === targetUserId ? { ...prev, balance: newBalance } : prev
+              );
+            }}
+            onDirectTransactionApplied={(tx, newBalance) => {
+              setTransactions((prev) => mergeTransactionsList(prev, [tx]));
+              setUser((prev) =>
+                prev && prev.id === tx.userId ? { ...prev, balance: newBalance } : prev
+              );
+            }}
+            onBackHome={() => navigateTo('home')}
+          />
+        )}
+      </main>
+
+      {/* 4. Footer (Home Page Only) */}
+      {activeTab === 'home' && (
+        <Footer
+          siteName={siteSettings.siteName}
+          siteLogoUrl={siteSettings.siteLogoUrl}
+          onNavigate={navigateTo}
+          onOpenSupport={() => navigateTo('support')}
+          onOpenDeposit={() => navigateTo('deposit')}
+          onOpenWithdraw={() => navigateTo('withdraw')}
+        />
+      )}
+
+      {/* 5. Mobile Bottom Navigation */}
+      <BottomNav
+        activeTab={activeTab}
+        setActiveTab={navigateTo}
+        onOpenDeposit={() => navigateTo('deposit')}
+        onOpenWithdraw={() => navigateTo('withdraw')}
+        onOpenSupport={() => navigateTo('support')}
+      />
+
+      {/* 6. Save Password Popup */}
+      <SavePasswordPopup
+        pendingCreds={pendingSaveCreds}
+        onSave={() => {
+          if (pendingSaveCreds) {
+            saveLoginCredentials({
+              identifier: pendingSaveCreds.identifier,
+              password: pendingSaveCreds.password,
+            });
+            promptBrowserSaveAccount(
+              pendingSaveCreds.identifier,
+              pendingSaveCreds.password,
+              pendingSaveCreds.displayName
+            );
+          }
+          setPendingSaveCreds(null);
+        }}
+        onDismiss={() => setPendingSaveCreds(null)}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,1367 @@
+import React, { useState, useEffect } from 'react';
+import {
+  ArrowLeft,
+  ShieldCheck,
+  Users,
+  CircleDollarSign,
+  ArrowDownToLine,
+  MessageSquare,
+  Settings,
+  Share2,
+  Lock,
+  LogIn,
+  LogOut,
+  MoreVertical,
+  X,
+  LayoutDashboard,
+  FileSpreadsheet,
+  Gamepad2,
+  Video,
+  ExternalLink,
+} from 'lucide-react';
+import { User as FirebaseUser, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  Transaction,
+  SupportTicket,
+  SiteSettings,
+  ReferralCodeItem,
+  AffiliateRequestItem,
+  AdminSecretSettings,
+  TutorialGuide,
+  GameOverrideItem,
+  PaymentMethod,
+} from '../types';
+import { auth, googleProvider, ADMIN_EMAIL } from '../firebase';
+import {
+  CloudUserRecord,
+  subscribeAdminCloudData,
+  subscribeAdminSupportTickets,
+  subscribeAdminReferralCodes,
+  subscribeAdminAffiliateRequests,
+  adminSaveReferralCodeInFirestore,
+  adminDeleteReferralCodeInFirestore,
+  adminApproveAffiliateRequestInFirestore,
+  adminRejectAffiliateRequestInFirestore,
+  adminDeleteAffiliateRequestInFirestore,
+  adminLoadSecretsFromFirestore,
+  adminSaveSecretsToFirestore,
+  adminUpdateFirestoreUserBalance,
+  adminUpdateFirestoreUserVipLevel,
+  adminUpdateFirestoreUserReferralCode,
+  adminUpdateFirestoreUserWinRate,
+  adminDeleteFirestoreUser,
+  adminUpdateFirestoreTxStatus,
+  adminApproveDepositInFirestore,
+  adminRejectWithdrawInFirestore,
+  adminDirectTransactionInFirestore,
+  syncPlayerToFirestore,
+  adminSyncLocalAccountsToFirestore,
+  adminUpdateSupportTicketStatus,
+  adminDeleteSupportTicket,
+  adminSaveSiteSettingsToFirestore,
+  fetchPlayerProfileFromFirestore,
+} from '../services/firestoreSync';
+import {
+  getAllRegisteredUsersForAdmin,
+  adminUpdateUserBalance,
+  adminUpdateUserVipLevel,
+  adminUpdateUserReferralCode,
+  adminUpdateUserWinRate,
+  adminDeleteUserAccount,
+  getStoredSupportTickets,
+  saveSupportTicketsList,
+  getCachedAdminCloudUsers,
+  saveCachedAdminCloudUsers,
+  getCachedAdminCloudTxs,
+  saveCachedAdminCloudTxs,
+  getCachedAdminSupportTickets,
+  saveCachedAdminSupportTickets,
+  getCachedAdminReferralCodes,
+  saveCachedAdminReferralCodes,
+  getCachedAdminAffiliateRequests,
+  saveCachedAdminAffiliateRequests,
+  DEFAULT_SITE_SETTINGS,
+  DEFAULT_SITE_LOGO_URL,
+  saveSiteSettings,
+  getEffectiveGames,
+} from '../utils/storage';
+import { MINI_GAMES } from '../data/gamesData';
+import { playClickSound, playSuccessSound, playErrorSound } from '../utils/audio';
+import { AdminSection, exportRowsToCsv } from './admin/adminTypes';
+import { AdminDashboardSection } from './admin/AdminDashboardSection';
+import { AdminRegistrationsSection } from './admin/AdminRegistrationsSection';
+import { AdminReferralsSection } from './admin/AdminReferralsSection';
+import { AdminTransactionsSection } from './admin/AdminTransactionsSection';
+import { AdminLiveSheetSection } from './admin/AdminLiveSheetSection';
+import { AdminGamesSection } from './admin/AdminGamesSection';
+import {
+  AdminTutorialsSection,
+  AdminSupportSection,
+} from './admin/AdminTutorialsSupportSection';
+import { AdminSettingsSection } from './admin/AdminSettingsSection';
+
+interface AdminPanelProps {
+  transactions: Transaction[];
+  currentUserId: string | null;
+  firebaseUser: FirebaseUser | null;
+  authReady: boolean;
+  siteSettings: SiteSettings;
+  onUpdateSiteSettings: (next: SiteSettings) => void;
+  onSyncCurrentUserBalance: (targetId: string, newBalance: number) => void;
+  onUpdateTransactionStatus: (
+    txId: string,
+    status: 'COMPLETED' | 'REJECTED',
+    approvedAmount?: number,
+    newTitle?: string
+  ) => void;
+  onApproveDepositCredit: (
+    txId: string,
+    targetUserId: string,
+    approvedAmount: number,
+    newBalance: number,
+    newTitle: string
+  ) => void;
+  onDirectTransactionApplied?: (tx: Transaction, newBalance: number) => void;
+  onBackHome: () => void;
+  onOpenVipClub?: () => void;
+}
+
+function readLocalUsersAsAdminRecords(): CloudUserRecord[] {
+  return getAllRegisteredUsersForAdmin().map(({ profile, password }) => ({
+    uid: profile.id,
+    username: profile.name,
+    country: profile.country,
+    phone: profile.phone,
+    password,
+    balance: profile.balance,
+    totalEarnings: profile.totalEarnings,
+    totalBetsCount: profile.totalBetsCount,
+    winsCount: profile.winsCount,
+    lossCount: profile.lossCount,
+    vipLevel: profile.vipLevel,
+    referralCode: profile.referralCode,
+    joinedAt: profile.joinedAt,
+  }));
+}
+
+export const AdminPanel: React.FC<AdminPanelProps> = ({
+  transactions,
+  currentUserId,
+  firebaseUser,
+  authReady,
+  siteSettings,
+  onUpdateSiteSettings,
+  onSyncCurrentUserBalance,
+  onUpdateTransactionStatus,
+  onApproveDepositCredit,
+  onDirectTransactionApplied,
+  onBackHome,
+}) => {
+  const [activeSection, setActiveSection] = useState<AdminSection>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [cloudUsers, setCloudUsers] = useState<CloudUserRecord[]>(() =>
+    getCachedAdminCloudUsers<CloudUserRecord>()
+  );
+  const [localUsers, setLocalUsers] = useState<CloudUserRecord[]>(() =>
+    readLocalUsersAsAdminRecords()
+  );
+  const [cloudTxs, setCloudTxs] = useState<Transaction[]>(() => getCachedAdminCloudTxs());
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>(() =>
+    getCachedAdminSupportTickets()
+  );
+  const [localTickets, setLocalTickets] = useState<SupportTicket[]>(() =>
+    getStoredSupportTickets()
+  );
+  const [referralCodes, setReferralCodes] = useState<ReferralCodeItem[]>(() =>
+    getCachedAdminReferralCodes()
+  );
+  const [affiliateRequests, setAffiliateRequests] = useState<AffiliateRequestItem[]>(() =>
+    getCachedAdminAffiliateRequests()
+  );
+
+  const [editBalances, setEditBalances] = useState<Record<string, string>>({});
+  const [editVips, setEditVips] = useState<Record<string, string>>({});
+  const [editReferrals, setEditReferrals] = useState<Record<string, string>>({});
+  const [editWinRates, setEditWinRates] = useState<Record<string, string>>({});
+  const [processingTxId, setProcessingTxId] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string>('');
+  const [loadingAuth, setLoadingAuth] = useState(false);
+
+  const [draftSettings, setDraftSettings] = useState<SiteSettings>(siteSettings);
+  const [draftSecrets, setDraftSecrets] = useState<AdminSecretSettings>({
+    notifyTelegramBotToken: '',
+    notifyTelegramChatId: '',
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    setDraftSettings(siteSettings);
+  }, [siteSettings]);
+
+  const isAdminVerified =
+    !!firebaseUser &&
+    firebaseUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+  const refreshLocalUsers = () => {
+    setLocalUsers(readLocalUsersAsAdminRecords());
+    setLocalTickets(getStoredSupportTickets());
+  };
+
+  useEffect(() => {
+    refreshLocalUsers();
+  }, [transactions.length, currentUserId]);
+
+  useEffect(() => {
+    if (!authReady || !isAdminVerified) {
+      return;
+    }
+    const unsubData = subscribeAdminCloudData(
+      (users) => {
+        setCloudUsers(users);
+        saveCachedAdminCloudUsers(users);
+      },
+      (txs) => {
+        setCloudTxs(txs);
+        saveCachedAdminCloudTxs(txs);
+      },
+      (err) => setStatusMsg(err.message)
+    );
+    const unsubTickets = subscribeAdminSupportTickets(
+      (tickets) => {
+        setSupportTickets(tickets);
+        saveCachedAdminSupportTickets(tickets);
+      },
+      (err) => setStatusMsg(err.message)
+    );
+    const unsubReferrals = subscribeAdminReferralCodes(
+      (codes) => {
+        setReferralCodes(codes);
+        saveCachedAdminReferralCodes(codes);
+      },
+      (err) => setStatusMsg(err.message)
+    );
+    const unsubAffiliateReqs = subscribeAdminAffiliateRequests(
+      (reqs) => {
+        setAffiliateRequests(reqs);
+        saveCachedAdminAffiliateRequests(reqs);
+      },
+      (err) => setStatusMsg(err.message)
+    );
+
+    adminLoadSecretsFromFirestore().then((sec) => setDraftSecrets(sec));
+
+    return () => {
+      unsubData();
+      unsubTickets();
+      unsubReferrals();
+      unsubAffiliateReqs();
+    };
+  }, [authReady, isAdminVerified]);
+
+  const handleGoogleLogin = async () => {
+    setLoadingAuth(true);
+    setStatusMsg('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+      playSuccessSound();
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'সাইন ইন ব্যর্থ হয়েছে।');
+    } finally {
+      setLoadingAuth(false);
+    }
+  };
+
+  const handleSyncLocal = async () => {
+    if (!isAdminVerified) return;
+    try {
+      const localRecords = getAllRegisteredUsersForAdmin();
+      const count = await adminSyncLocalAccountsToFirestore(localRecords);
+      playSuccessSound();
+      setStatusMsg(`${count} টি লোকাল অ্যাকাউন্ট ক্লাউডে সিঙ্ক হয়েছে।`);
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'সিঙ্ক ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const mergedUsersMap = new Map<string, CloudUserRecord>();
+  for (const lu of localUsers) mergedUsersMap.set(lu.uid, lu);
+  for (const cu of cloudUsers) {
+    const existingLocal = mergedUsersMap.get(cu.uid);
+    mergedUsersMap.set(cu.uid, {
+      ...cu,
+      phone: cu.phone || existingLocal?.phone || '',
+      password: cu.password || existingLocal?.password,
+      referralCode: cu.referralCode || existingLocal?.referralCode,
+    });
+  }
+  const displayedUsers = Array.from(mergedUsersMap.values());
+
+  const mergedTxMap = new Map<string, Transaction>();
+  for (const lt of transactions) mergedTxMap.set(lt.id, lt);
+  for (const ct of cloudTxs) mergedTxMap.set(ct.id, ct);
+  const allTxs = Array.from(mergedTxMap.values());
+  const depositTxs = allTxs.filter((t) => t.type === 'DEPOSIT');
+  const withdrawTxs = allTxs.filter((t) => t.type === 'WITHDRAW');
+
+  const pendingDepositCount = depositTxs.filter((t) => t.status === 'PENDING').length;
+  const pendingWithdrawCount = withdrawTxs.filter((t) => t.status === 'PENDING').length;
+
+  const mergedTicketsMap = new Map<string, SupportTicket>();
+  for (const lt of localTickets) mergedTicketsMap.set(lt.id, lt);
+  for (const ct of supportTickets) mergedTicketsMap.set(ct.id, ct);
+  const allSupportTickets = Array.from(mergedTicketsMap.values());
+  const openTicketsCount = allSupportTickets.filter((t) => t.status === 'OPEN').length;
+
+  const activeReferralCodesCount = referralCodes.filter((r) => r.active).length;
+  const pendingAffiliateCount = affiliateRequests.filter((r) => r.status === 'PENDING').length;
+  const effectiveGamesCount = getEffectiveGames(
+    MINI_GAMES,
+    siteSettings.gameOverrides
+  ).length;
+
+  const updateCachedUserField = (
+    uid: string,
+    updater: (u: CloudUserRecord) => CloudUserRecord
+  ) => {
+    setCloudUsers((prev) => {
+      if (!prev.some((u) => u.uid === uid)) return prev;
+      const next = prev.map((u) => (u.uid === uid ? updater(u) : u));
+      saveCachedAdminCloudUsers(next);
+      return next;
+    });
+  };
+
+  const updateCachedTx = (
+    txId: string,
+    status: 'COMPLETED' | 'REJECTED',
+    newTitle: string
+  ) => {
+    setCloudTxs((prev) => {
+      if (!prev.some((t) => t.id === txId)) return prev;
+      const next = prev.map((t) =>
+        t.id === txId ? { ...t, status, title: newTitle } : t
+      );
+      saveCachedAdminCloudTxs(next);
+      return next;
+    });
+  };
+
+  const handleDirectTransaction = async (params: {
+    userId: string;
+    txType: 'DEPOSIT' | 'WITHDRAW';
+    amount: number;
+    method?: PaymentMethod;
+    accountNumber?: string;
+    note?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const isInCloud = cloudUsers.some((u) => u.uid === params.userId);
+      if (!isInCloud) {
+        const localRec = getAllRegisteredUsersForAdmin().find(
+          (r) => r.profile.id === params.userId
+        );
+        if (localRec) {
+          await syncPlayerToFirestore(
+            localRec.profile.id,
+            localRec.profile,
+            undefined,
+            localRec.password
+          );
+        }
+      }
+
+      const res = await adminDirectTransactionInFirestore(params);
+      adminUpdateUserBalance(params.userId, res.newBalance);
+      updateCachedUserField(params.userId, (u) => ({
+        ...u,
+        balance: res.newBalance,
+      }));
+      setCloudTxs((prev) => {
+        const next = [res.tx, ...prev.filter((t) => t.id !== res.tx.id)];
+        saveCachedAdminCloudTxs(next);
+        return next;
+      });
+      refreshLocalUsers();
+      setEditBalances((prev) => ({ ...prev, [params.userId]: String(res.newBalance) }));
+      if (currentUserId === params.userId) {
+        onSyncCurrentUserBalance(params.userId, res.newBalance);
+      }
+      if (onDirectTransactionApplied) {
+        onDirectTransactionApplied(res.tx, res.newBalance);
+      }
+      playSuccessSound();
+      const targetUser = displayedUsers.find((u) => u.uid === params.userId);
+      const label = params.txType === 'DEPOSIT' ? 'ডিপোজিট' : 'উইথড্র';
+      setStatusMsg(
+        `${targetUser?.username || 'ইউজার'}-এর অ্যাকাউন্টে সরাসরি ৳${res.tx.amount} ${label} সম্পন্ন হয়েছে (নতুন ব্যালেন্স: ৳${res.newBalance}) এবং প্রোফাইল হিস্টোরিতে যুক্ত হয়েছে।`
+      );
+      return { ok: true };
+    } catch (err) {
+      playErrorSound();
+      const msg = err instanceof Error ? err.message : 'সরাসরি লেনদেন ব্যর্থ হয়েছে।';
+      setStatusMsg(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const handleSaveBalance = async (uid: string, overrideBalance?: number) => {
+    const nextBal =
+      overrideBalance !== undefined ? overrideBalance : Number(editBalances[uid]);
+    if (!Number.isFinite(nextBal) || nextBal < 0) {
+      playErrorSound();
+      return;
+    }
+    const rounded = Math.round(nextBal * 100) / 100;
+    const currentUser = displayedUsers.find((u) => u.uid === uid);
+    const currentBal = currentUser ? Number(currentUser.balance || 0) : 0;
+    const diff = Math.round((rounded - currentBal) * 100) / 100;
+
+    if (diff !== 0) {
+      await handleDirectTransaction({
+        userId: uid,
+        txType: diff > 0 ? 'DEPOSIT' : 'WITHDRAW',
+        amount: Math.abs(diff),
+        note: 'অ্যাডমিন ব্যালেন্স সমন্বয়',
+      });
+      return;
+    }
+
+    try {
+      await adminUpdateFirestoreUserBalance(uid, rounded);
+      adminUpdateUserBalance(uid, rounded);
+      updateCachedUserField(uid, (u) => ({ ...u, balance: rounded }));
+      refreshLocalUsers();
+      setEditBalances((prev) => ({ ...prev, [uid]: String(rounded) }));
+      if (currentUserId === uid) {
+        onSyncCurrentUserBalance(uid, rounded);
+      }
+      playSuccessSound();
+      setStatusMsg(`ইউজারের ব্যালেন্স ৳${rounded} আপডেট হয়েছে।`);
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'আপডেট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleSaveVip = async (uid: string) => {
+    const nextVip = Math.min(100, Math.max(1, Math.round(Number(editVips[uid])) || 1));
+    try {
+      await adminUpdateFirestoreUserVipLevel(uid, nextVip);
+      adminUpdateUserVipLevel(uid, nextVip);
+      updateCachedUserField(uid, (u) => ({ ...u, vipLevel: nextVip }));
+      refreshLocalUsers();
+      setEditVips((prev) => ({ ...prev, [uid]: String(nextVip) }));
+      playSuccessSound();
+      setStatusMsg(`ইউজারের VIP লেভেল ${nextVip} আপডেট হয়েছে।`);
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'VIP আপডেট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleSaveUserReferral = async (uid: string) => {
+    const raw = (editReferrals[uid] ?? '').trim().toUpperCase().slice(0, 32);
+    try {
+      await adminUpdateFirestoreUserReferralCode(uid, raw);
+      adminUpdateUserReferralCode(uid, raw);
+      updateCachedUserField(uid, (u) => ({ ...u, referralCode: raw || undefined }));
+      refreshLocalUsers();
+      setEditReferrals((prev) => ({ ...prev, [uid]: raw }));
+      playSuccessSound();
+      setStatusMsg(
+        raw ? `রেফারেল কোড "${raw}" আপডেট হয়েছে।` : 'রেফারেল কোড মুছে ফেলা হয়েছে।'
+      );
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'রেফারেল কোড আপডেট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleSaveUserWinRate = async (uid: string, resetToDefault = false) => {
+    const rawStr = (editWinRates[uid] ?? '').trim();
+    const nextRate: number | null =
+      resetToDefault || rawStr === ''
+        ? null
+        : Math.min(100, Math.max(0, Math.round(Number(rawStr))));
+    if (nextRate !== null && !Number.isFinite(nextRate)) {
+      playErrorSound();
+      setStatusMsg('০ থেকে ১০০ এর মধ্যে সঠিক শতাংশ লিখুন।');
+      return;
+    }
+    try {
+      await adminUpdateFirestoreUserWinRate(uid, nextRate);
+      adminUpdateUserWinRate(uid, nextRate);
+      updateCachedUserField(uid, (u) => ({ ...u, customWinRate: nextRate }));
+      refreshLocalUsers();
+      setEditWinRates((prev) => ({
+        ...prev,
+        [uid]: nextRate === null ? '' : String(nextRate),
+      }));
+      playSuccessSound();
+      setStatusMsg(
+        nextRate === null
+          ? 'ইউজারের জেতার হার ডিফল্ট/গ্লোবালে রিসেট করা হয়েছে।'
+          : `ইউজারের কাস্টম জেতার হার ${nextRate}% সংরক্ষণ হয়েছে।`
+      );
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'জেতার হার আপডেট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleDeleteUser = async (uid: string) => {
+    try {
+      await adminDeleteFirestoreUser(uid);
+      adminDeleteUserAccount(uid);
+      setCloudUsers((prev) => {
+        const next = prev.filter((u) => u.uid !== uid);
+        saveCachedAdminCloudUsers(next);
+        return next;
+      });
+      refreshLocalUsers();
+      playSuccessSound();
+      setStatusMsg('ইউজার অ্যাকাউন্ট ডিলিট করা হয়েছে।');
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'ডিলিট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleCreateReferralCode = async (
+    code: string,
+    agentName: string,
+    bonusAmount: number
+  ) => {
+    const clean = code
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 32);
+    if (!clean) {
+      playErrorSound();
+      setStatusMsg('সঠিক ইংরেজি অক্ষর ও সংখ্যা দিয়ে রেফারেল কোড লিখুন।');
+      return;
+    }
+    const nowLabel = new Date().toLocaleDateString('bn-BD');
+    const item: ReferralCodeItem = {
+      code: clean,
+      agentName: agentName.trim() || clean,
+      bonusAmount: Math.max(0, Math.min(5000, Math.round(bonusAmount))),
+      active: true,
+      createdAtLabel: nowLabel,
+    };
+    try {
+      await adminSaveReferralCodeInFirestore(item, true);
+      playSuccessSound();
+      setStatusMsg(
+        `রেফারেল কোড ${clean} (বোনাস ৳${item.bonusAmount}) সফলভাবে সেভ হয়েছে!`
+      );
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'রেফারেল কোড সেভ ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleUpdateReferralCode = async (item: ReferralCodeItem) => {
+    try {
+      await adminSaveReferralCodeInFirestore(item, false);
+      playSuccessSound();
+      setStatusMsg(
+        `কোড ${item.code} আপডেট হয়েছে (বোনাস: ৳${item.bonusAmount}, স্ট্যাটাস: ${
+          item.active ? 'সক্রিয়' : 'বন্ধ'
+        })।`
+      );
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'আপডেট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleDeleteReferralCode = async (code: string) => {
+    try {
+      await adminDeleteReferralCodeInFirestore(code);
+      playClickSound();
+      setStatusMsg(`রেফারেল কোড ${code} ডিলিট করা হয়েছে।`);
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'ডিলিট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleApproveAffiliateRequest = async (
+    req: AffiliateRequestItem,
+    finalCode: string,
+    bonusAmount: number
+  ) => {
+    try {
+      const res = await adminApproveAffiliateRequestInFirestore(
+        req.id,
+        req.applicantName,
+        finalCode,
+        bonusAmount
+      );
+      playSuccessSound();
+      setStatusMsg(
+        `এফিলিয়েট আবেদন এপ্রুভ হয়েছে! কোড ${res.finalCode} (বোনাস ৳${res.bonusAmount}) এখন সক্রিয়।`
+      );
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'আবেদন এপ্রুভ ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleRejectAffiliateRequest = async (reqId: string) => {
+    try {
+      await adminRejectAffiliateRequestInFirestore(reqId);
+      playClickSound();
+      setStatusMsg('এফিলিয়েট আবেদন বাতিল করা হয়েছে।');
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'বাতিল করতে সমস্যা হয়েছে।');
+    }
+  };
+
+  const handleDeleteAffiliateRequest = async (reqId: string) => {
+    try {
+      await adminDeleteAffiliateRequestInFirestore(reqId);
+      playClickSound();
+      setStatusMsg('এফিলিয়েট আবেদনটি ডিলিট করা হয়েছে।');
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'ডিলিট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const resolveCurrentBalance = async (userId: string): Promise<number | null> => {
+    const listedCloud = cloudUsers.find((u) => u.uid === userId);
+    if (listedCloud) return listedCloud.balance;
+    const listedLocal = localUsers.find((u) => u.uid === userId);
+    if (listedLocal) return listedLocal.balance;
+    const fetched = await fetchPlayerProfileFromFirestore(userId);
+    if (fetched && fetched.exists) return fetched.balance;
+    return null;
+  };
+
+  const handleApproveTx = async (tx: Transaction) => {
+    if (tx.status !== 'PENDING' || processingTxId === tx.id) return;
+    setProcessingTxId(tx.id);
+    const newTitle = `${tx.title} (অনুমোদিত)`;
+    try {
+      if (tx.type === 'DEPOSIT') {
+        const res = await adminApproveDepositInFirestore(tx.id, tx.userId, tx.amount, newTitle);
+        if (res.status === 'ALREADY_PROCESSED') {
+          playErrorSound();
+          setStatusMsg('এই ডিপোজিট রিকোয়েস্টটি ইতিমধ্যেই প্রসেস করা হয়েছে।');
+          return;
+        }
+        updateCachedTx(tx.id, 'COMPLETED', newTitle);
+        const resolvedBal =
+          res.newBalance !== null ? res.newBalance : await resolveCurrentBalance(tx.userId);
+        if (resolvedBal !== null) {
+          adminUpdateUserBalance(tx.userId, resolvedBal);
+          updateCachedUserField(tx.userId, (u) => ({ ...u, balance: resolvedBal }));
+          refreshLocalUsers();
+          onApproveDepositCredit(tx.id, tx.userId, tx.amount, resolvedBal, newTitle);
+        } else {
+          onUpdateTransactionStatus(tx.id, 'COMPLETED', tx.amount, newTitle);
+        }
+      } else {
+        await adminUpdateFirestoreTxStatus(tx.id, 'COMPLETED', tx.amount, newTitle, tx.userId);
+        updateCachedTx(tx.id, 'COMPLETED', newTitle);
+        onUpdateTransactionStatus(tx.id, 'COMPLETED', tx.amount, newTitle);
+      }
+      playSuccessSound();
+      setStatusMsg(`লেনদেন ${tx.id} অনুমোদন করা হয়েছে।`);
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'অনুমোদন ব্যর্থ হয়েছে।');
+    } finally {
+      setProcessingTxId(null);
+    }
+  };
+
+  const handleRejectTx = async (tx: Transaction) => {
+    if (tx.status !== 'PENDING' || processingTxId === tx.id) return;
+    setProcessingTxId(tx.id);
+    const newTitle =
+      tx.type === 'WITHDRAW'
+        ? `${tx.title} (বাতিল ও ৳${tx.amount} রিফান্ড)`
+        : `${tx.title} (বাতিল)`;
+    try {
+      if (tx.type === 'WITHDRAW') {
+        const res = await adminRejectWithdrawInFirestore(tx.id, tx.userId, newTitle);
+        if (res.status === 'ALREADY_PROCESSED') {
+          playErrorSound();
+          setStatusMsg('এই উইথড্র আবেদনটি ইতিমধ্যেই প্রসেস করা হয়েছে।');
+          return;
+        }
+        updateCachedTx(tx.id, 'REJECTED', newTitle);
+        if (res.newBalance !== null) {
+          adminUpdateUserBalance(tx.userId, res.newBalance);
+          updateCachedUserField(tx.userId, (u) => ({ ...u, balance: res.newBalance! }));
+          refreshLocalUsers();
+          if (currentUserId === tx.userId) {
+            onSyncCurrentUserBalance(tx.userId, res.newBalance);
+          }
+        }
+      } else {
+        await adminUpdateFirestoreTxStatus(tx.id, 'REJECTED', tx.amount, newTitle, tx.userId);
+        updateCachedTx(tx.id, 'REJECTED', newTitle);
+      }
+      onUpdateTransactionStatus(tx.id, 'REJECTED', tx.amount, newTitle);
+      playClickSound();
+      setStatusMsg(
+        tx.type === 'WITHDRAW'
+          ? `উইথড্র ${tx.id} বাতিল করে ৳${tx.amount} ইউজারের ব্যালেন্সে রিফান্ড করা হয়েছে।`
+          : `লেনদেন ${tx.id} বাতিল করা হয়েছে।`
+      );
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'বাতিল করতে সমস্যা হয়েছে।');
+    } finally {
+      setProcessingTxId(null);
+    }
+  };
+
+  const handleSaveSiteSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingSettings) return;
+    setSavingSettings(true);
+
+    const minDep = Math.max(1, Math.round(Number(draftSettings.minDeposit) || 50));
+    const maxDep = Math.max(minDep, Math.round(Number(draftSettings.maxDeposit) || 25000));
+    const minWd = Math.max(1, Math.round(Number(draftSettings.minWithdraw) || 50));
+
+    const cleaned: SiteSettings = {
+      ...draftSettings,
+      siteName: (draftSettings.siteName || '11xbdts').trim().slice(0, 40) || '11xbdts',
+      siteLogoUrl: (draftSettings.siteLogoUrl || '').trim().slice(0, 16000),
+      bkashNumber: draftSettings.bkashNumber.trim(),
+      nagadNumber: draftSettings.nagadNumber.trim(),
+      rocketNumber: draftSettings.rocketNumber.trim(),
+      upayNumber: draftSettings.upayNumber.trim(),
+      bankAccountInfo: (draftSettings.bankAccountInfo || '').trim(),
+      minDeposit: minDep,
+      maxDeposit: maxDep,
+      minWithdraw: minWd,
+      whatsappNumber: draftSettings.whatsappNumber.trim(),
+      telegramSupport: draftSettings.telegramSupport.trim(),
+      supportPhone: draftSettings.supportPhone.trim(),
+      supportHours: draftSettings.supportHours.trim(),
+      mainSiteUrl: (draftSettings.mainSiteUrl || '').trim(),
+      announcementText: draftSettings.announcementText.trim(),
+      notifyWhatsappNumber: draftSettings.notifyWhatsappNumber.trim(),
+      notifyTelegramTarget: draftSettings.notifyTelegramTarget.trim(),
+      heroBannerUrl: (draftSettings.heroBannerUrl || '').trim(),
+      regBannerUrl: (draftSettings.regBannerUrl || '').trim(),
+      depositBannerUrl: (draftSettings.depositBannerUrl || '').trim(),
+      depositTitle: (draftSettings.depositTitle || '').trim(),
+      depositNotice: (draftSettings.depositNotice || '').trim(),
+      withdrawBannerUrl: (draftSettings.withdrawBannerUrl || '').trim(),
+      withdrawTitle: (draftSettings.withdrawTitle || '').trim(),
+      withdrawNotice: (draftSettings.withdrawNotice || '').trim(),
+    };
+
+    try {
+      saveSiteSettings(cleaned);
+      onUpdateSiteSettings(cleaned);
+      await adminSaveSiteSettingsToFirestore(cleaned);
+      await adminSaveSecretsToFirestore(draftSecrets);
+      playSuccessSound();
+      setStatusMsg('সকল সেটিংস (পেমেন্ট, লোগো, ব্যানার ও নোটিফিকেশন) লাইভে আপডেট হয়েছে!');
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'সেটিংস সেভ ব্যর্থ হয়েছে।');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const persistQuickPartialSettings = async (patch: Partial<SiteSettings>, message: string) => {
+    const next: SiteSettings = { ...siteSettings, ...patch };
+    try {
+      saveSiteSettings(next);
+      onUpdateSiteSettings(next);
+      setDraftSettings(next);
+      await adminSaveSiteSettingsToFirestore(next);
+      playSuccessSound();
+      setStatusMsg(message);
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'আপডেট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleSaveGames = async (overrides: GameOverrideItem[]) => {
+    await persistQuickPartialSettings(
+      { gameOverrides: overrides },
+      'গেম ক্যাটালগ পরিবর্তন লাইভে আপডেট হয়েছে!'
+    );
+  };
+
+  const handleSaveTutorials = async (tutorials: TutorialGuide[]) => {
+    await persistQuickPartialSettings(
+      { tutorials },
+      'ভিডিও গাইড তালিকা লাইভে আপডেট হয়েছে!'
+    );
+  };
+
+  const handleToggleTicketStatus = async (ticket: SupportTicket) => {
+    const nextStatus: 'OPEN' | 'RESOLVED' =
+      ticket.status === 'OPEN' ? 'RESOLVED' : 'OPEN';
+    try {
+      await adminUpdateSupportTicketStatus(ticket.id, nextStatus);
+      setLocalTickets((prev) => {
+        const next = prev.map((t) =>
+          t.id === ticket.id ? { ...t, status: nextStatus } : t
+        );
+        saveSupportTicketsList(next);
+        return next;
+      });
+      setSupportTickets((prev) => {
+        const next = prev.map((t) =>
+          t.id === ticket.id ? { ...t, status: nextStatus } : t
+        );
+        saveCachedAdminSupportTickets(next);
+        return next;
+      });
+      playSuccessSound();
+      setStatusMsg(
+        nextStatus === 'RESOLVED'
+          ? 'সাপোর্ট মেসেজ সমাধান হিসেবে চিহ্নিত হয়েছে।'
+          : 'সাপোর্ট মেসেজ পুনরায় ওপেন করা হয়েছে।'
+      );
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'আপডেট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleDeleteTicket = async (ticketId: string) => {
+    try {
+      await adminDeleteSupportTicket(ticketId);
+      setLocalTickets((prev) => {
+        const next = prev.filter((t) => t.id !== ticketId);
+        saveSupportTicketsList(next);
+        return next;
+      });
+      setSupportTickets((prev) => {
+        const next = prev.filter((t) => t.id !== ticketId);
+        saveCachedAdminSupportTickets(next);
+        return next;
+      });
+      playClickSound();
+      setStatusMsg('সাপোর্ট মেসেজ ডিলিট করা হয়েছে।');
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'ডিলিট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleDownloadCsv = () => {
+    const userMap = new Map(displayedUsers.map((u) => [u.uid, u]));
+    const headers = [
+      'Transaction ID',
+      'Username',
+      'User ID',
+      'Type',
+      'Title',
+      'Method',
+      'Phone',
+      'TrxID',
+      'Amount',
+      'Status',
+      'Date',
+    ];
+    const rows = allTxs.map((t) => {
+      const usr = userMap.get(t.userId);
+      return [
+        t.id,
+        usr?.username || 'Player',
+        t.userId,
+        t.type,
+        t.title,
+        t.method || '-',
+        t.senderPhone || t.receiverPhone || '-',
+        t.trxId || '-',
+        t.amount,
+        t.status,
+        t.date,
+      ];
+    });
+    exportRowsToCsv(`11xbdts_sheet_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    playSuccessSound();
+  };
+
+  const navSections: {
+    id: AdminSection;
+    label: string;
+    subLabel: string;
+    badge?: number;
+    badgeTone?: string;
+    icon: React.FC<{ className?: string }>;
+  }[] = [
+    {
+      id: 'dashboard',
+      label: 'ড্যাশবোর্ড',
+      subLabel: 'Dashboard',
+      icon: LayoutDashboard,
+    },
+    {
+      id: 'registrations',
+      label: 'রেজিস্ট্রেশন',
+      subLabel: 'Registrations',
+      badge: displayedUsers.length,
+      icon: Users,
+    },
+    {
+      id: 'referrals',
+      label: 'রেফারেল কোড',
+      subLabel: 'Referral Codes',
+      badge: pendingAffiliateCount > 0 ? pendingAffiliateCount : activeReferralCodesCount,
+      badgeTone:
+        pendingAffiliateCount > 0
+          ? 'bg-amber-500/25 text-amber-300'
+          : 'bg-emerald-500/20 text-emerald-300',
+      icon: Share2,
+    },
+    {
+      id: 'deposits',
+      label: 'ডিপোজিট',
+      subLabel: 'Deposits',
+      badge: pendingDepositCount,
+      icon: ArrowDownToLine,
+    },
+    {
+      id: 'withdrawals',
+      label: 'উইথড্র',
+      subLabel: 'Withdrawals',
+      badge: pendingWithdrawCount,
+      icon: CircleDollarSign,
+    },
+    {
+      id: 'live-sheet',
+      label: 'হিসাব শিট',
+      subLabel: 'Live Sheet',
+      icon: FileSpreadsheet,
+    },
+    {
+      id: 'games',
+      label: 'গেম',
+      subLabel: 'Games',
+      badge: effectiveGamesCount,
+      badgeTone: 'bg-indigo-500/25 text-indigo-200',
+      icon: Gamepad2,
+    },
+    {
+      id: 'tutorials',
+      label: 'ভিডিও গাইড',
+      subLabel: 'Tutorials',
+      icon: Video,
+    },
+    {
+      id: 'support',
+      label: 'সাপোর্ট',
+      subLabel: 'Support',
+      badge: openTicketsCount,
+      icon: MessageSquare,
+    },
+    {
+      id: 'settings',
+      label: 'সেটিংস',
+      subLabel: 'Settings',
+      icon: Settings,
+    },
+  ];
+
+  const activeSectionMeta =
+    navSections.find((s) => s.id === activeSection) || navSections[0];
+
+  const selectSection = (id: AdminSection) => {
+    playClickSound();
+    setActiveSection(id);
+    setMobileMenuOpen(false);
+  };
+
+  if (!authReady) {
+    return (
+      <div className="max-w-md mx-auto bg-[#111622] border border-amber-500/25 rounded-2xl p-8 text-center space-y-3 shadow-xl">
+        <ShieldCheck className="w-10 h-10 text-amber-400 mx-auto" />
+        <h2 className="text-base font-black text-white">অ্যাডমিন সেশন যাচাই হচ্ছে...</h2>
+        <p className="text-xs text-slate-400">অনুগ্রহ করে একটু অপেক্ষা করুন।</p>
+      </div>
+    );
+  }
+
+  if (!isAdminVerified) {
+    return (
+      <div className="max-w-md mx-auto bg-[#111622] border border-amber-500/30 rounded-2xl p-6 sm:p-8 text-center space-y-4 shadow-xl">
+        <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 text-amber-400 flex items-center justify-center mx-auto">
+          <Lock className="w-7 h-7" />
+        </div>
+        <div className="space-y-1.5">
+          <h1 className="text-lg font-black text-white">অ্যাডমিন প্যানেল সুরক্ষিত</h1>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            সকল ড্যাশবোর্ড, রেজিস্ট্রেশন, রেফারেল বোনাস, ডিপোজিট ও সেটিংস নিয়ন্ত্রণ করতে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে লগইন করুন।
+          </p>
+        </div>
+
+        {firebaseUser && (
+          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-bold space-y-2">
+            <div>বর্তমান ইমেইল ({firebaseUser.email}) অ্যাডমিন হিসেবে অনুমোদিত নয়।</div>
+            <button
+              type="button"
+              onClick={() => signOut(auth)}
+              className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>অন্য অ্যাকাউন্ট দিয়ে সাইন আউট করুন</span>
+            </button>
+          </div>
+        )}
+
+        {statusMsg && (
+          <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-200 text-xs font-bold">
+            {statusMsg}
+          </div>
+        )}
+
+        <div className="space-y-2.5 pt-1">
+          <button
+            type="button"
+            disabled={loadingAuth}
+            onClick={handleGoogleLogin}
+            className="w-full py-3 rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 disabled:opacity-60 text-slate-950 font-black text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>{loadingAuth ? 'ভেরিফাই হচ্ছে...' : 'Google দিয়ে অ্যাডমিন লগইন'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="w-full py-2.5 rounded-xl bg-white/8 hover:bg-white/14 border border-white/10 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-amber-400" />
+            <span>হোম পেজে ফিরে যান</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const renderSidebarContent = () => (
+    <div className="flex flex-col justify-between h-full space-y-4">
+      <div className="space-y-4">
+        <div className="flex items-center gap-2.5 pb-3 border-b border-white/10">
+          <img
+            src={siteSettings.siteLogoUrl?.trim() || DEFAULT_SITE_LOGO_URL}
+            alt={siteSettings.siteName}
+            className="h-8 w-auto max-w-[120px] object-contain"
+            referrerPolicy="no-referrer"
+          />
+          <span className="px-2 py-0.5 rounded bg-amber-400/20 border border-amber-400/35 text-amber-300 text-[10px] font-black tracking-wider">
+            ADMIN
+          </span>
+        </div>
+
+        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
+          ম্যানেজমেন্ট মেনু
+        </div>
+
+        <nav className="space-y-1">
+          {navSections.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => selectSection(item.id)}
+                className={`w-full px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                  active
+                    ? 'bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] text-slate-950 font-black shadow-md shadow-amber-500/20'
+                    : 'text-slate-300 hover:bg-white/6 hover:text-amber-200'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${active ? 'text-slate-950' : 'text-amber-400'}`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                  <span
+                    className={`text-[10px] hidden xl:inline ${
+                      active ? 'text-slate-900/70' : 'text-slate-500'
+                    }`}
+                  >
+                    ({item.subLabel})
+                  </span>
+                </span>
+                {typeof item.badge === 'number' && item.badge > 0 && (
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-black tabular-nums shrink-0 ${
+                      active
+                        ? 'bg-slate-950/20 text-slate-950'
+                        : item.badgeTone || 'bg-amber-500/20 text-amber-300'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="pt-3 border-t border-white/10 space-y-1.5 text-xs">
+        <button
+          type="button"
+          onClick={onBackHome}
+          className="w-full px-3 py-2 rounded-xl bg-white/6 hover:bg-white/12 text-slate-200 font-bold flex items-center justify-between cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
+            <span>মূল ওয়েবসাইট ভিজিট</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => signOut(auth)}
+          className="w-full px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 font-bold flex items-center gap-1.5 cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>অ্যাডমিন লগআউট</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="max-w-7xl mx-auto">
+      {/* Mobile Left Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-[#0D131F] border-r border-amber-500/30 p-4 overflow-y-auto shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              className="absolute top-3 right-3 p-1.5 rounded-lg bg-white/8 text-slate-300 hover:text-white cursor-pointer"
+              aria-label="মেনু বন্ধ করুন"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            {renderSidebarContent()}
+          </aside>
+        </div>
+      )}
+
+      <div className="lg:flex lg:items-start lg:gap-5">
+        {/* Desktop Persistent Sidebar */}
+        <aside className="hidden lg:block w-64 shrink-0 sticky top-20 bg-[#111622] border border-white/10 rounded-2xl p-4 shadow-xl">
+          {renderSidebarContent()}
+        </aside>
+
+        {/* Right Main Panel */}
+        <div className="flex-1 min-w-0 space-y-4">
+          {/* Top Bar */}
+          <div className="bg-[#111622] border border-white/10 rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 shadow-md">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setMobileMenuOpen(true);
+                }}
+                aria-label="মেনু খুলুন"
+                className="lg:hidden w-10 h-10 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-300 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <MoreVertical className="w-5 h-5" />
+              </button>
+              <div>
+                <h1 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+                  <activeSectionMeta.icon className="w-5 h-5 text-amber-400 shrink-0" />
+                  <span>{activeSectionMeta.label}</span>
+                </h1>
+                <p className="text-[11px] text-slate-400">
+                  {activeSectionMeta.subLabel} · রিয়েল-টাইম অ্যাডমিন কন্ট্রোল
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onBackHome}
+                className="px-3 py-2 rounded-xl bg-[#0A0E17] hover:bg-white/10 border border-white/15 text-slate-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
+                <span>ওয়েবসাইট</span>
+              </button>
+
+              <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0A0E17] border border-emerald-500/25 text-xs">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div className="leading-tight">
+                  <div className="font-black text-white text-[11px]">অ্যাডমিনিস্ট্রেটর</div>
+                  <div className="text-[10px] text-slate-400 truncate max-w-[150px]">
+                    {firebaseUser?.email}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {statusMsg && (
+            <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-xs font-bold flex items-center justify-between gap-2">
+              <span>{statusMsg}</span>
+              <button
+                type="button"
+                onClick={() => setStatusMsg('')}
+                className="text-emerald-200/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {activeSection === 'dashboard' && (
+            <AdminDashboardSection
+              siteName={siteSettings.siteName}
+              users={displayedUsers}
+              depositTxs={depositTxs}
+              withdrawTxs={withdrawTxs}
+              allTxs={allTxs}
+              activeReferralsCount={activeReferralCodesCount}
+              onNavigateSection={selectSection}
+              onSyncLocal={handleSyncLocal}
+              onDownloadCsv={handleDownloadCsv}
+            />
+          )}
+
+          {activeSection === 'registrations' && (
+            <AdminRegistrationsSection
+              users={displayedUsers}
+              editBalances={editBalances}
+              editVips={editVips}
+              editReferrals={editReferrals}
+              editWinRates={editWinRates}
+              globalWinRateEnabled={Boolean(siteSettings.globalWinRateEnabled)}
+              globalWinRatePercent={siteSettings.globalWinRatePercent ?? 25}
+              onChangeBalanceInput={(uid, val) =>
+                setEditBalances((prev) => ({ ...prev, [uid]: val }))
+              }
+              onChangeVipInput={(uid, val) =>
+                setEditVips((prev) => ({ ...prev, [uid]: val }))
+              }
+              onChangeReferralInput={(uid, val) =>
+                setEditReferrals((prev) => ({ ...prev, [uid]: val }))
+              }
+              onChangeWinRateInput={(uid, val) =>
+                setEditWinRates((prev) => ({ ...prev, [uid]: val }))
+              }
+              onSaveBalance={handleSaveBalance}
+              onDirectTransaction={handleDirectTransaction}
+              onSaveVip={handleSaveVip}
+              onSaveReferral={handleSaveUserReferral}
+              onSaveWinRate={handleSaveUserWinRate}
+              onDeleteUser={handleDeleteUser}
+            />
+          )}
+
+          {activeSection === 'referrals' && (
+            <AdminReferralsSection
+              referralCodes={referralCodes}
+              affiliateRequests={affiliateRequests}
+              users={displayedUsers}
+              onCreateReferralCode={handleCreateReferralCode}
+              onUpdateReferralCode={handleUpdateReferralCode}
+              onDeleteReferralCode={handleDeleteReferralCode}
+              onApproveAffiliateRequest={handleApproveAffiliateRequest}
+              onRejectAffiliateRequest={handleRejectAffiliateRequest}
+              onDeleteAffiliateRequest={handleDeleteAffiliateRequest}
+            />
+          )}
+
+          {activeSection === 'deposits' && (
+            <AdminTransactionsSection
+              mode="deposit"
+              txs={depositTxs}
+              users={displayedUsers}
+              siteSettings={siteSettings}
+              processingTxId={processingTxId}
+              onApproveTx={handleApproveTx}
+              onRejectTx={handleRejectTx}
+              onDirectTransaction={handleDirectTransaction}
+            />
+          )}
+
+          {activeSection === 'withdrawals' && (
+            <AdminTransactionsSection
+              mode="withdraw"
+              txs={withdrawTxs}
+              users={displayedUsers}
+              siteSettings={siteSettings}
+              processingTxId={processingTxId}
+              onApproveTx={handleApproveTx}
+              onRejectTx={handleRejectTx}
+              onDirectTransaction={handleDirectTransaction}
+            />
+          )}
+
+          {activeSection === 'live-sheet' && (
+            <AdminLiveSheetSection allTxs={allTxs} users={displayedUsers} />
+          )}
+
+          {activeSection === 'games' && (
+            <AdminGamesSection
+              overrides={siteSettings.gameOverrides || []}
+              onSaveOverrides={handleSaveGames}
+              onVisitHome={onBackHome}
+            />
+          )}
+
+          {activeSection === 'tutorials' && (
+            <AdminTutorialsSection
+              tutorials={siteSettings.tutorials || []}
+              onSaveTutorials={handleSaveTutorials}
+            />
+          )}
+
+          {activeSection === 'support' && (
+            <AdminSupportSection
+              tickets={allSupportTickets}
+              siteSettings={siteSettings}
+              onGoSettings={() => selectSection('settings')}
+              onToggleStatus={handleToggleTicketStatus}
+              onDeleteTicket={handleDeleteTicket}
+            />
+          )}
+
+          {activeSection === 'settings' && (
+            <AdminSettingsSection
+              draftSettings={draftSettings}
+              setDraftSettings={setDraftSettings}
+              draftSecrets={draftSecrets}
+              setDraftSecrets={setDraftSecrets}
+              saving={savingSettings}
+              onSaveAll={handleSaveSiteSettings}
+              onResetDefaults={() => {
+                playClickSound();
+                setDraftSettings(DEFAULT_SITE_SETTINGS);
+              }}
+              onOpenTutorials={() => selectSection('tutorials')}
+              onStatusMsg={(msg) => setStatusMsg(msg)}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

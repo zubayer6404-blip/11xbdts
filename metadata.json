@@ -1,0 +1,6 @@
+{
+  "name": "প্রবাসী প্লে - Probashi Play (গেমিং ও কুইজ)",
+  "description": "প্রবাসীদের বিনোদন ও আয়ের জন্য ১০০% বাংলা অনলাইন গেমিং ও কুইজ প্ল্যাটফর্ম। সাধারণ জ্ঞান ও বিজ্ঞান কুইজ, লুডু কিং, ক্যারাম, সুডোকু ও নিরাপদ ওয়ালেট।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

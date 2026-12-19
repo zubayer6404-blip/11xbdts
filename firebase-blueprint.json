@@ -1,0 +1,861 @@
+{
+  "entities": {
+    "PublicUser": {
+      "title": "PublicUser",
+      "description": "Publicly non-sensitive player profile and wallet summary stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID or unique account identifier",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Player display username",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "country": {
+          "type": "string",
+          "description": "Selected country label with flag",
+          "maxLength": 80,
+          "minLength": 1
+        },
+        "balance": {
+          "type": "number",
+          "description": "Current wallet balance in BDT"
+        },
+        "totalEarnings": {
+          "type": "number",
+          "description": "Cumulative earnings in BDT"
+        },
+        "totalBetsCount": {
+          "type": "number",
+          "description": "Total games or quizzes played"
+        },
+        "winsCount": {
+          "type": "number",
+          "description": "Total wins"
+        },
+        "lossCount": {
+          "type": "number",
+          "description": "Total losses"
+        },
+        "vipLevel": {
+          "type": "number",
+          "description": "Player VIP tier"
+        },
+        "referralCode": {
+          "type": "string",
+          "description": "Optional referral code used during signup",
+          "maxLength": 32
+        },
+        "customWinRate": {
+          "type": "number",
+          "description": "Optional admin-controlled per-user win rate override percentage (0 to 100)"
+        },
+        "lastTxId": {
+          "type": "string",
+          "description": "Latest atomic transaction ID linked to user balance mutation",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recentTxIds": {
+          "type": "array",
+          "description": "Bounded list of up to 30 recent transaction IDs for cross-device history sync"
+        },
+        "joinedAt": {
+          "type": "string",
+          "description": "Human-readable join timestamp",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "country",
+        "balance",
+        "totalEarnings",
+        "totalBetsCount",
+        "winsCount",
+        "lossCount",
+        "vipLevel",
+        "joinedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document containing player phone and email, readable only by owner or admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Player phone number with dialing code",
+          "maxLength": 32,
+          "minLength": 4
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email if linked",
+          "maxLength": 128
+        },
+        "password": {
+          "type": "string",
+          "description": "Player password isolated in admin-only private subcollection",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "uid",
+        "phone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TransactionRecord": {
+      "title": "TransactionRecord",
+      "description": "Deposit, withdraw, game, and bonus transaction ledger record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Transaction ID",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner user ID",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "DEPOSIT",
+            "WITHDRAW",
+            "GAME_ENTRY",
+            "GAME_WIN",
+            "GAME_LOSS",
+            "BET_WON",
+            "BET_CASHOUT",
+            "QUIZ_WIN",
+            "BONUS"
+          ],
+          "description": "Transaction type"
+        },
+        "title": {
+          "type": "string",
+          "description": "Bengali transaction summary",
+          "maxLength": 160,
+          "minLength": 1
+        },
+        "amount": {
+          "type": "number",
+          "description": "Transaction amount"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "বিকাশ",
+            "রকেট",
+            "নগদ",
+            "উপায়",
+            "ব্যাংক"
+          ],
+          "description": "Payment channel"
+        },
+        "senderPhone": {
+          "type": "string",
+          "description": "Sender phone for deposits",
+          "maxLength": 32
+        },
+        "receiverPhone": {
+          "type": "string",
+          "description": "Receiver phone for withdrawals",
+          "maxLength": 32
+        },
+        "trxId": {
+          "type": "string",
+          "description": "Mobile banking TrxID",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "COMPLETED",
+            "PENDING",
+            "REJECTED"
+          ],
+          "description": "Approval/completion status"
+        },
+        "date": {
+          "type": "string",
+          "description": "Display date label",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional admin or transaction note",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "type",
+        "title",
+        "amount",
+        "status",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminDoc": {
+      "title": "AdminDoc",
+      "description": "Trusted admin allowlist document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Admin Firebase UID",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Admin verified email",
+          "maxLength": 128,
+          "minLength": 3
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "createdAt"
+      ]
+    },
+    "AccountLookup": {
+      "title": "AccountLookup",
+      "description": "Hashed username or phone lookup document enabling cross-device login and global uniqueness without exposing PII.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "SHA-256 hex digest of normalized identifier",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Associated user document ID",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Player display username",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "passHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest of user password",
+          "maxLength": 64,
+          "minLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "key",
+        "uid",
+        "username",
+        "passHash",
+        "createdAt"
+      ]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Player or guest customer support message submitted via SupportPage.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Ticket document ID",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Sender user ID or guest identifier",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Sender display name",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional sender contact phone",
+          "maxLength": 32
+        },
+        "message": {
+          "type": "string",
+          "description": "Support message content",
+          "maxLength": 1000,
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "OPEN",
+            "RESOLVED"
+          ],
+          "description": "Ticket resolution status"
+        },
+        "date": {
+          "type": "string",
+          "description": "Display timestamp label",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "username",
+        "message",
+        "status",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Live payment numbers, logo, news ticker, support numbers, notification settings, and site toggles managed by admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Singleton settings doc ID (main)",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "siteName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "siteLogoUrl": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "bkashNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "nagadNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "rocketNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "upayNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "bkashEnabled": {
+          "type": "boolean"
+        },
+        "nagadEnabled": {
+          "type": "boolean"
+        },
+        "rocketEnabled": {
+          "type": "boolean"
+        },
+        "upayEnabled": {
+          "type": "boolean"
+        },
+        "bkashAccountType": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "nagadAccountType": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "rocketAccountType": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "upayAccountType": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "bankAccountInfo": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "bankAccountType": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "bankEnabled": {
+          "type": "boolean"
+        },
+        "defaultPaymentMethod": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "minDeposit": {
+          "type": "number"
+        },
+        "maxDeposit": {
+          "type": "number"
+        },
+        "minWithdraw": {
+          "type": "number"
+        },
+        "depositsEnabled": {
+          "type": "boolean"
+        },
+        "withdrawalsEnabled": {
+          "type": "boolean"
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "telegramSupport": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "supportPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "supportHours": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "mainSiteUrl": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "showMoreGamesButton": {
+          "type": "boolean"
+        },
+        "newsEnabled": {
+          "type": "boolean"
+        },
+        "announcementText": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "notifyWhatsappEnabled": {
+          "type": "boolean"
+        },
+        "notifyWhatsappNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "notifyTelegramEnabled": {
+          "type": "boolean"
+        },
+        "notifyTelegramTarget": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "notifyOnDeposit": {
+          "type": "boolean"
+        },
+        "notifyOnWithdraw": {
+          "type": "boolean"
+        },
+        "notifyOnSupport": {
+          "type": "boolean"
+        },
+        "heroBannerUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "regBannerUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "depositBannerUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "depositTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "depositNotice": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "withdrawBannerUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "withdrawTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "withdrawNotice": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "tutorials": {
+          "type": "array",
+          "description": "Tutorial video guides shown in Support/Help"
+        },
+        "gameOverrides": {
+          "type": "array",
+          "description": "Admin game catalog overrides and custom games"
+        },
+        "globalWinRateEnabled": {
+          "type": "boolean",
+          "description": "Whether admin global win rate override is enabled for all users"
+        },
+        "globalWinRatePercent": {
+          "type": "number",
+          "description": "Admin global win rate percentage (0 to 100) when enabled"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "siteName",
+        "siteLogoUrl",
+        "bkashNumber",
+        "nagadNumber",
+        "rocketNumber",
+        "upayNumber",
+        "bkashEnabled",
+        "nagadEnabled",
+        "rocketEnabled",
+        "upayEnabled",
+        "minDeposit",
+        "maxDeposit",
+        "minWithdraw",
+        "depositsEnabled",
+        "withdrawalsEnabled",
+        "whatsappNumber",
+        "telegramSupport",
+        "supportPhone",
+        "supportHours",
+        "showMoreGamesButton",
+        "newsEnabled",
+        "announcementText",
+        "notifyWhatsappEnabled",
+        "notifyWhatsappNumber",
+        "notifyTelegramEnabled",
+        "notifyTelegramTarget",
+        "notifyOnDeposit",
+        "notifyOnWithdraw",
+        "notifyOnSupport",
+        "updatedAt"
+      ]
+    },
+    "AdminSecrets": {
+      "title": "AdminSecrets",
+      "description": "Admin-only secrets such as Telegram bot credentials stored at /siteSettings/adminSecrets.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notifyTelegramBotToken": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "notifyTelegramChatId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "notifyTelegramBotToken",
+        "notifyTelegramChatId",
+        "updatedAt"
+      ]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Admin-managed referral code with configurable signup bonus amount.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "agentName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "bonusAmount": {
+          "type": "number",
+          "description": "Signup bonus amount in BDT credited on registration"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAtLabel": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "agentName",
+        "bonusAmount",
+        "active",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AffiliateRequest": {
+      "title": "AffiliateRequest",
+      "description": "Pending affiliate/referral code application submitted from the registration page and activated only after Admin approval.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "applicantName": {
+          "type": "string",
+          "maxLength": 80,
+          "minLength": 2
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 6
+        },
+        "desiredCode": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contactChannel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "promotionInfo": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PENDING",
+            "APPROVED",
+            "REJECTED"
+          ]
+        },
+        "assignedCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "bonusAmount": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "applicantName",
+        "phone",
+        "desiredCode",
+        "promotionInfo",
+        "status",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PublicUser"
+      },
+      "description": "Player profile and wallet summary documents."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": {
+        "$ref": "#/entities/UserPrivateInfo"
+      },
+      "description": "Isolated PII subcollection (phone, email) accessible only to owner or admin."
+    },
+    "/transactions/{transactionId}": {
+      "schema": {
+        "$ref": "#/entities/TransactionRecord"
+      },
+      "description": "Financial and game ledger records owned by userId."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminDoc"
+      },
+      "description": "Admin role registry readable only by the admin."
+    },
+    "/usernames/{lookupKey}": {
+      "schema": {
+        "$ref": "#/entities/AccountLookup"
+      },
+      "description": "Hashed username uniqueness & login lookup index."
+    },
+    "/phoneLookups/{lookupKey}": {
+      "schema": {
+        "$ref": "#/entities/AccountLookup"
+      },
+      "description": "Hashed phone number login lookup index."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": {
+        "$ref": "#/entities/SupportTicket"
+      },
+      "description": "Customer support messages readable and manageable only by admin."
+    },
+    "/referralCodes/{codeId}": {
+      "schema": {
+        "$ref": "#/entities/ReferralCode"
+      },
+      "description": "Referral codes with signup bonus amounts; single-doc readable for signup validation, writable only by admin."
+    },
+    "/affiliateRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/AffiliateRequest"
+      },
+      "description": "Affiliate referral applications created as PENDING and readable/approvable strictly by admin."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/SiteSettings"
+      },
+      "description": "Live site and cashier settings (main) and admin-only secrets (adminSecrets)."
+    }
+  }
+}
