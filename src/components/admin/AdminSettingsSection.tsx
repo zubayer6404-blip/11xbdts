@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Database,
   Copy,
@@ -16,7 +16,27 @@ import {
   ChevronDown,
   ShieldCheck,
   Sliders,
+  KeyRound,
+  Lock,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
+import {
+  StoredAdminPanelCredentials,
+  createAdminPanelCredentials,
+  validateAdminCredentialInputs,
+  verifyAdminPanelCredentials,
+} from '../../utils/adminCredentials';
+import { adminSavePanelCredentials } from '../../services/firestoreSync';
+import { playErrorSound, playSuccessSound } from '../../utils/audio';
+import { auth } from '../../firebase';
+import {
+  getNotificationStatus,
+  sendAdminTestAlert,
+  NotifyStatusResponse,
+} from '../../utils/notify';
 import { DEFAULT_TRUST_TICKER_BN } from '../LiveTicker';
 import firebaseConfig from '../../../firebase-applet-config.json';
 import {
@@ -39,6 +59,8 @@ interface AdminSettingsSectionProps {
   onResetDefaults: () => void;
   onOpenTutorials: () => void;
   onStatusMsg: (msg: string) => void;
+  panelCreds: StoredAdminPanelCredentials | null;
+  onPanelCredsUpdated: (creds: StoredAdminPanelCredentials) => void;
 }
 
 export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
@@ -51,11 +73,118 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
   onResetDefaults,
   onOpenTutorials,
   onStatusMsg,
+  panelCreds,
+  onPanelCredsUpdated,
 }) => {
+  const [oldAdminUser, setOldAdminUser] = useState('');
+  const [oldAdminPass, setOldAdminPass] = useState('');
+  const [newAdminUser, setNewAdminUser] = useState('');
+  const [newAdminPass, setNewAdminPass] = useState('');
+  const [confirmAdminPass, setConfirmAdminPass] = useState('');
+  const [showCredPass, setShowCredPass] = useState(false);
+  const [savingCreds, setSavingCreds] = useState(false);
+  const [credError, setCredError] = useState('');
+  const [credSuccess, setCredSuccess] = useState('');
+
+  const handleChangeAdminCredentials = async () => {
+    setCredError('');
+    setCredSuccess('');
+    if (!panelCreds) {
+      setCredError('আগে অ্যাডমিন ইউজারনেম ও পাসওয়ার্ড সেট করুন।');
+      return;
+    }
+    if (!oldAdminUser.trim() || !oldAdminPass) {
+      playErrorSound();
+      setCredError('আগে পুরাতন ইউজারনেম এবং পুরাতন পাসওয়ার্ড দিন।');
+      return;
+    }
+    const validation = validateAdminCredentialInputs(newAdminUser, newAdminPass, confirmAdminPass);
+    if (!validation.ok) {
+      playErrorSound();
+      setCredError(validation.error);
+      return;
+    }
+    setSavingCreds(true);
+    try {
+      const ok = await verifyAdminPanelCredentials(oldAdminUser, oldAdminPass, panelCreds);
+      if (!ok) {
+        playErrorSound();
+        setCredError('পুরাতন ইউজারনেম অথবা পুরাতন পাসওয়ার্ড সঠিক নয়।');
+        return;
+      }
+      const nextCreds = await createAdminPanelCredentials(validation.username, newAdminPass);
+      await adminSavePanelCredentials(nextCreds);
+      onPanelCredsUpdated(nextCreds);
+      setOldAdminUser('');
+      setOldAdminPass('');
+      setNewAdminUser('');
+      setNewAdminPass('');
+      setConfirmAdminPass('');
+      playSuccessSound();
+      const msg = 'অ্যাডমিন ইউজারনেম ও পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে!';
+      setCredSuccess(msg);
+      onStatusMsg(msg);
+    } catch (err) {
+      playErrorSound();
+      setCredError(err instanceof Error ? err.message : 'পরিবর্তন করতে সমস্যা হয়েছে।');
+    } finally {
+      setSavingCreds(false);
+    }
+  };
   const [selectedGateway, setSelectedGateway] = useState<PaymentMethod>('বিকাশ');
   const [copiedDb, setCopiedDb] = useState(false);
   const [showBotGuide, setShowBotGuide] = useState(false);
   const [testingTg, setTestingTg] = useState(false);
+  const [testingDual, setTestingDual] = useState(false);
+  const [notifyStatus, setNotifyStatus] = useState<NotifyStatusResponse>({
+    telegramConfigured: false,
+    ntfyConfigured: false,
+  });
+
+  useEffect(() => {
+    let active = true;
+    getNotificationStatus().then((st) => {
+      if (active) setNotifyStatus(st);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleTestDualNotifications = async () => {
+    setTestingDual(true);
+    try {
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        onStatusMsg('টেস্ট নোটিফিকেশন পাঠাতে আগে Google দিয়ে অ্যাডমিন যাচাই করুন।');
+        return;
+      }
+      const idToken = await currentUser.getIdToken();
+      const res = await sendAdminTestAlert(idToken);
+      const st = await getNotificationStatus();
+      setNotifyStatus(st);
+
+      const tgLabel = res.telegram.ok
+        ? 'Telegram: সফল'
+        : res.telegram.skipped
+          ? 'Telegram: সেট করা হয়নি'
+          : `Telegram: ব্যর্থ (${res.telegram.error || 'ত্রুটি'})`;
+      const ntfyLabel = res.ntfy.ok
+        ? 'ntfy: সফল'
+        : res.ntfy.skipped
+          ? 'ntfy: সেট করা হয়নি'
+          : `ntfy: ব্যর্থ (${res.ntfy.error || 'ত্রুটি'})`;
+
+      if (res.ok) playSuccessSound();
+      else playErrorSound();
+      onStatusMsg(`${tgLabel} | ${ntfyLabel}`);
+    } catch {
+      playErrorSound();
+      onStatusMsg('টেস্ট নোটিফিকেশন পাঠাতে সমস্যা হয়েছে।');
+    } finally {
+      setTestingDual(false);
+    }
+  };
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const heroInputRef = useRef<HTMLInputElement | null>(null);
@@ -423,14 +552,43 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
         </div>
       </div>
 
-      {/* Section 2: Telegram Auto Notification */}
+      {/* Section 2: Telegram & ntfy Automatic Mobile Notifications */}
       <div className="bg-[#111622] border border-sky-500/25 rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-black text-sky-300 flex items-center gap-2">
             <Bell className="w-4 h-4" />
-            <span>২. টেলিগ্রাম অটো নোটিফিকেশন (TELEGRAM BOT ALERT)</span>
+            <span>২. অটো মোবাইল নোটিফিকেশন (Telegram + ntfy)</span>
           </h3>
-          <label className="inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+            <span
+              className={`px-2 py-0.5 rounded-md border ${
+                notifyStatus.telegramConfigured
+                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                  : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
+              }`}
+            >
+              Telegram: {notifyStatus.telegramConfigured ? 'সংযুক্ত' : 'সেট করা হয়নি'}
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md border ${
+                notifyStatus.ntfyConfigured
+                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                  : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
+              }`}
+            >
+              ntfy: {notifyStatus.ntfyConfigured ? 'সংযুক্ত' : 'সেট করা হয়নি'}
+            </span>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-400 leading-relaxed">
+          ডিপোজিট, উইথড্র, নতুন রেজিস্ট্রেশন বা সাপোর্ট মেসেজ আসলেই সার্ভার থেকে অটোমেটিক আপনার মোবাইলে <strong className="text-sky-300">Telegram</strong> ও <strong className="text-emerald-300">ntfy</strong>—দুই মাধ্যমেই সাথে সাথে নোটিফিকেশন যাবে। নিরাপত্তা বজায় রাখতে টোকেন ও ntfy টপিক <strong className="text-amber-300">Settings → Secrets</strong> এ সেট করতে হয় (সাধারণ ইউজার দেখতে পারে না)।
+        </p>
+
+        {/* Channel ON/OFF Switches */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          <label className="p-3 rounded-xl bg-[#0A0E17] border border-sky-500/20 flex items-center justify-between cursor-pointer font-bold">
+            <span className="text-sky-200">Telegram অটো অ্যালার্ট</span>
             <input
               type="checkbox"
               checked={draftSettings.notifyTelegramEnabled}
@@ -439,78 +597,24 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
               }
               className="accent-sky-500 w-4 h-4 cursor-pointer"
             />
-            <span className={draftSettings.notifyTelegramEnabled ? 'text-emerald-400' : 'text-rose-400'}>
-              টেলিগ্রাম নোটিফিকেশন {draftSettings.notifyTelegramEnabled ? 'চালু' : 'বন্ধ'}
-            </span>
+          </label>
+          <label className="p-3 rounded-xl bg-[#0A0E17] border border-emerald-500/20 flex items-center justify-between cursor-pointer font-bold">
+            <span className="text-emerald-200">ntfy মোবাইল পুশ অ্যালার্ট</span>
+            <input
+              type="checkbox"
+              checked={draftSettings.notifyNtfyEnabled !== false}
+              onChange={(e) =>
+                setDraftSettings((prev) => ({ ...prev, notifyNtfyEnabled: e.target.checked }))
+              }
+              className="accent-emerald-500 w-4 h-4 cursor-pointer"
+            />
           </label>
         </div>
 
-        <p className="text-xs text-slate-400">
-          বট টোকেন ও চ্যাট আইডি শুধুমাত্র অ্যাডমিন-সুরক্ষিত ডাটাবেসে সংরক্ষিত থাকে (সাধারণ ইউজার দেখতে পারে না)।
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="space-y-1.5">
-            <label className="font-bold text-slate-300">টেলিগ্রাম বট টোকেন (Bot Token)</label>
-            <input
-              type="password"
-              maxLength={128}
-              value={draftSecrets.notifyTelegramBotToken}
-              onChange={(e) =>
-                setDraftSecrets((prev) => ({ ...prev, notifyTelegramBotToken: e.target.value }))
-              }
-              placeholder="Telegram @BotFather থেকে প্রাপ্ত Bot Token"
-              className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label className="font-bold text-slate-300">টেলিগ্রাম চ্যাট আইডি (Chat ID বা Group ID)</label>
-            <input
-              type="text"
-              maxLength={64}
-              value={draftSecrets.notifyTelegramChatId}
-              onChange={(e) =>
-                setDraftSecrets((prev) => ({ ...prev, notifyTelegramChatId: e.target.value }))
-              }
-              placeholder="-100xxxxxxxxxx"
-              className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            disabled={testingTg}
-            onClick={handleTestTelegramBot}
-            className="px-4 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-sky-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>{testingTg ? 'পাঠানো হচ্ছে...' : 'টেস্ট মেসেজ পাঠিয়ে যাচাই করুন'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowBotGuide((v) => !v)}
-            className="text-xs font-bold text-amber-300 inline-flex items-center gap-1 cursor-pointer"
-          >
-            <span>সহজে টেলিগ্রাম বট সেটআপ করার নিয়ম</span>
-            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showBotGuide ? 'rotate-180' : ''}`} />
-          </button>
-        </div>
-
-        {showBotGuide && (
-          <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-white/10 text-xs text-slate-300 space-y-1">
-            <div>১. Telegram অ্যাপে @BotFather সার্চ করে /newbot লিখে বট তৈরি করুন এবং Bot Token কপি করুন।</div>
-            <div>২. আপনার তৈরি করা বটের চ্যাটে গিয়ে একবার /start চাপুন।</div>
-            <div>৩. @userinfobot থেকে আপনার User ID বা Group Chat ID সংগ্রহ করে উপরের ঘরে বসান।</div>
-            <div>৪. "টেস্ট মেসেজ পাঠিয়ে যাচাই করুন" চাপলে বট সাথে সাথে মেসেজ পাঠাবে।</div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+        {/* Event Toggles */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
           <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">ডিপোজিট অ্যালার্ট</span>
+            <span className="text-slate-200">ডিপোজিট</span>
             <input
               type="checkbox"
               checked={draftSettings.notifyOnDeposit}
@@ -521,7 +625,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             />
           </label>
           <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">উইথড্র অ্যালার্ট</span>
+            <span className="text-slate-200">উইথড্র</span>
             <input
               type="checkbox"
               checked={draftSettings.notifyOnWithdraw}
@@ -532,7 +636,18 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             />
           </label>
           <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">সাপোর্ট অ্যালার্ট</span>
+            <span className="text-slate-200">রেজিস্ট্রেশন</span>
+            <input
+              type="checkbox"
+              checked={draftSettings.notifyOnRegister !== false}
+              onChange={(e) =>
+                setDraftSettings((prev) => ({ ...prev, notifyOnRegister: e.target.checked }))
+              }
+              className="accent-amber-500 w-4 h-4 cursor-pointer"
+            />
+          </label>
+          <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
+            <span className="text-slate-200">সাপোর্ট</span>
             <input
               type="checkbox"
               checked={draftSettings.notifyOnSupport}
@@ -543,6 +658,102 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             />
           </label>
         </div>
+
+        {/* Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            disabled={testingDual}
+            onClick={handleTestDualNotifications}
+            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-sky-500/25 to-emerald-500/25 hover:from-sky-500/35 hover:to-emerald-500/35 disabled:opacity-60 border border-sky-400/40 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Bell className="w-3.5 h-3.5 text-amber-300" />
+            <span>
+              {testingDual
+                ? 'পাঠানো হচ্ছে...'
+                : 'টেস্ট নোটিফিকেশন পাঠান (Telegram + ntfy)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowBotGuide((v) => !v)}
+            className="text-xs font-bold text-amber-300 inline-flex items-center gap-1 cursor-pointer"
+          >
+            <span>Telegram ও ntfy যুক্ত করার নিয়ম</span>
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showBotGuide ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+
+        {showBotGuide && (
+          <div className="p-4 rounded-xl bg-[#0A0E17] border border-amber-500/25 text-xs text-slate-300 space-y-3 leading-relaxed">
+            <div className="space-y-1">
+              <div className="font-black text-sky-300">ধাপ ১: টেলিগ্রাম বট তৈরি ও যুক্ত করা</div>
+              <div>১. Telegram অ্যাপে <code className="text-amber-300">@BotFather</code> সার্চ করে <code className="text-amber-300">/newbot</code> লিখুন এবং বটের নাম দিন। শেষে যে <strong>Bot Token</strong> পাবেন সেটি কপি করুন।</div>
+              <div>২. আপনার তৈরি করা নতুন বটের চ্যাটে গিয়ে একবার <strong>Start</strong> চাপুন।</div>
+              <div>৩. Telegram-এ <code className="text-amber-300">@userinfobot</code> সার্চ করে <strong>Start</strong> চাপলে আপনার <strong>Chat ID</strong> (সংখ্যা) পাবেন।</div>
+            </div>
+
+            <div className="space-y-1 pt-2 border-t border-white/10">
+              <div className="font-black text-emerald-300">ধাপ ২: মোবাইলে ntfy যুক্ত করা (সবচেয়ে দ্রুত অ্যালার্ট)</div>
+              <div>১. Play Store / App Store থেকে <strong>ntfy</strong> অ্যাপ ইনস্টল করুন।</div>
+              <div>২. অ্যাপ খুলে <strong>+</strong> বাটনে চাপুন এবং নিজের একটি গোপন ইউনিক নাম লিখুন (যেমন: <code className="text-amber-300">myplay_alert_83921</code>) — ইংরেজি অক্ষর, সংখ্যা ও <code className="text-amber-300">_</code>/<code className="text-amber-300">-</code> ব্যবহার করুন।</div>
+              <div>৩. <strong>Subscribe</strong> চাপুন এবং মোবাইলের Notification Permission অন রাখুন।</div>
+            </div>
+
+            <div className="space-y-1 pt-2 border-t border-white/10">
+              <div className="font-black text-amber-300">ধাপ ৩: AI Studio Settings → Secrets-এ ৩টি তথ্য বসান</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 font-mono text-[11px]">
+                <div className="p-2 rounded-lg bg-[#111622] border border-white/10 text-sky-200">TELEGRAM_BOT_TOKEN</div>
+                <div className="p-2 rounded-lg bg-[#111622] border border-white/10 text-sky-200">TELEGRAM_CHAT_ID</div>
+                <div className="p-2 rounded-lg bg-[#111622] border border-white/10 text-emerald-200">NTFY_TOPIC</div>
+              </div>
+              <div className="text-[11px] text-slate-400 pt-1">
+                তিনটি নাম সঠিকভাবে বসিয়ে সেভ করার পর উপরের <strong>“টেস্ট নোটিফিকেশন পাঠান (Telegram + ntfy)”</strong> বাটনে চাপলেই আপনার মোবাইলে দুই মাধ্যমেই টেস্ট মেসেজ যাবে!
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Optional direct-browser Telegram quick test (saved in adminSecrets) */}
+        <details className="pt-1 text-xs">
+          <summary className="cursor-pointer text-slate-400 hover:text-slate-200 font-bold select-none">
+            অ্যাডমিন প্যানেল থেকে সরাসরি Telegram টেস্ট (ঐচ্ছিক)
+          </summary>
+          <div className="mt-3 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="password"
+                maxLength={128}
+                value={draftSecrets.notifyTelegramBotToken}
+                onChange={(e) =>
+                  setDraftSecrets((prev) => ({ ...prev, notifyTelegramBotToken: e.target.value }))
+                }
+                placeholder="Telegram Bot Token"
+                className="w-full h-9 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white text-xs"
+              />
+              <input
+                type="text"
+                maxLength={64}
+                value={draftSecrets.notifyTelegramChatId}
+                onChange={(e) =>
+                  setDraftSecrets((prev) => ({ ...prev, notifyTelegramChatId: e.target.value }))
+                }
+                placeholder="Telegram Chat ID"
+                className="w-full h-9 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white text-xs"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={testingTg}
+              onClick={handleTestTelegramBot}
+              className="px-3.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Send className="w-3 h-3" />
+              <span>{testingTg ? 'পাঠানো হচ্ছে...' : 'শুধু Telegram চেক করুন'}</span>
+            </button>
+          </div>
+        </details>
       </div>
 
       {/* Section 3: 5-Gateway Deposit Payment Methods & Numbers */}
@@ -1219,6 +1430,115 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
           <p className="text-[11px] text-slate-400">
             টিপস: নির্দিষ্ট কোনো একজনের জেতার হার আলাদা করতে চাইলে অ্যাডমিন প্যানেলের <strong className="text-amber-300">“রেজিস্ট্রেশন তালিকা”</strong> সেকশন থেকে সেই ইউজারের পাশে আলাদা % সেট করুন। পরিবর্তন কার্যকর করতে নিচের <strong className="text-white">“সকল সেটিংস সেভ করুন”</strong> বাটনে চাপুন।
           </p>
+        </div>
+      </div>
+
+      {/* Admin Panel Username & Password Security */}
+      <div className="bg-[#111622] border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-black text-white">
+            <KeyRound className="w-4 h-4 text-amber-400" />
+            <span>অ্যাডমিন ইউজারনেম ও পাসওয়ার্ড পরিবর্তন</span>
+          </div>
+          {panelCreds && (
+            <span className="px-2.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 text-[11px] font-bold">
+              বর্তমান ইউজার: {panelCreds.adminUsername}
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-slate-400">
+          নিরাপত্তার জন্য ইউজারনেম বা পাসওয়ার্ড পরিবর্তন করতে প্রথমে <strong className="text-amber-300">পুরাতন ইউজারনেম ও পাসওয়ার্ড</strong> দিতে হবে, তারপর নতুন ইউজারনেম ও পাসওয়ার্ড দিন।
+        </p>
+
+        {credError && (
+          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-xs font-bold flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+            <span>{credError}</span>
+          </div>
+        )}
+        {credSuccess && (
+          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-xs font-bold flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+            <span>{credSuccess}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="bg-[#0A0E17] border border-white/10 rounded-xl p-3.5 space-y-2.5">
+            <div className="text-xs font-black text-amber-300 flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5" />
+              <span>ধাপ ১: পুরাতন তথ্য যাচাই</span>
+            </div>
+            <input
+              type="text"
+              value={oldAdminUser}
+              onChange={(e) => setOldAdminUser(e.target.value)}
+              placeholder="পুরাতন ইউজারনেম"
+              autoComplete="off"
+              className="w-full px-3 py-2 rounded-lg bg-[#111622] border border-white/15 focus:border-amber-400/60 outline-none text-xs text-white"
+            />
+            <div className="relative">
+              <input
+                type={showCredPass ? 'text' : 'password'}
+                value={oldAdminPass}
+                onChange={(e) => setOldAdminPass(e.target.value)}
+                placeholder="পুরাতন পাসওয়ার্ড"
+                autoComplete="off"
+                className="w-full pl-3 pr-9 py-2 rounded-lg bg-[#111622] border border-white/15 focus:border-amber-400/60 outline-none text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCredPass((v) => !v)}
+                className="p-1 text-slate-400 hover:text-white absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                aria-label="পাসওয়ার্ড দেখুন"
+              >
+                {showCredPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-[#0A0E17] border border-emerald-500/20 rounded-xl p-3.5 space-y-2.5">
+            <div className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>ধাপ ২: নতুন ইউজারনেম ও পাসওয়ার্ড</span>
+            </div>
+            <input
+              type="text"
+              value={newAdminUser}
+              onChange={(e) => setNewAdminUser(e.target.value)}
+              placeholder="নতুন ইউজারনেম"
+              autoComplete="off"
+              className="w-full px-3 py-2 rounded-lg bg-[#111622] border border-white/15 focus:border-amber-400/60 outline-none text-xs text-white"
+            />
+            <input
+              type={showCredPass ? 'text' : 'password'}
+              value={newAdminPass}
+              onChange={(e) => setNewAdminPass(e.target.value)}
+              placeholder="নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
+              autoComplete="new-password"
+              className="w-full px-3 py-2 rounded-lg bg-[#111622] border border-white/15 focus:border-amber-400/60 outline-none text-xs text-white"
+            />
+            <input
+              type={showCredPass ? 'text' : 'password'}
+              value={confirmAdminPass}
+              onChange={(e) => setConfirmAdminPass(e.target.value)}
+              placeholder="নতুন পাসওয়ার্ড নিশ্চিত করুন"
+              autoComplete="new-password"
+              className="w-full px-3 py-2 rounded-lg bg-[#111622] border border-white/15 focus:border-amber-400/60 outline-none text-xs text-white"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={savingCreds}
+            onClick={handleChangeAdminCredentials}
+            className="px-5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-60 border border-amber-400/45 text-amber-200 font-black text-xs inline-flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>{savingCreds ? 'পরিবর্তন হচ্ছে...' : 'ইউজারনেম ও পাসওয়ার্ড পরিবর্তন করুন'}</span>
+          </button>
         </div>
       </div>
 

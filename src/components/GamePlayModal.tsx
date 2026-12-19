@@ -1,41 +1,51 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { ArrowLeft, Volume2, VolumeX, Play, AlertCircle, Wallet, Trophy, Users, Loader2 } from 'lucide-react';
 import { MiniGame, UserProfile } from '../types';
-import { AviatorCrashGame } from './games/AviatorCrashGame';
-import { RoadCrashGame } from './games/RoadCrashGame';
-import { MinesBetGame } from './games/MinesBetGame';
-import { PlinkoBetGame } from './games/PlinkoBetGame';
-import { WheelShowGame } from './games/WheelShowGame';
-import { DragonTigerGame } from './games/DragonTigerGame';
-import { RouletteGame } from './games/RouletteGame';
-import { DiceBetGame } from './games/DiceBetGame';
-import { ColorPredictionGame } from './games/ColorPredictionGame';
-import { SlotsMachineGame } from './games/SlotsMachineGame';
-import { TableCardBetGame } from './games/TableCardBetGame';
-import { SportsBettingGame } from './games/SportsBettingGame';
-import { PenaltyShootoutGame } from './games/PenaltyShootoutGame';
-import { FlappyJumpGame } from './games/FlappyJumpGame';
-import { TicTacToeGame } from './games/TicTacToeGame';
-import { ArcheryGame } from './games/ArcheryGame';
-import { HorseJumpGame } from './games/HorseJumpGame';
-import { WordConnectGame } from './games/WordConnectGame';
-import { ActionArenaGame } from './games/ActionArenaGame';
-import { MobileLegendsGame } from './games/MobileLegendsGame';
-import { TempleRun3DGame } from './games/TempleRun3DGame';
-import { SubwayRunner3DGame } from './games/SubwayRunner3DGame';
-import { MatchTileGame } from './games/MatchTileGame';
-import { FruitSliceGame } from './games/FruitSliceGame';
-import { BubbleShooterGame } from './games/BubbleShooterGame';
-import { SlingshotBirdGame } from './games/SlingshotBirdGame';
-import { PoolStrikeGame } from './games/PoolStrikeGame';
-import { CarromGame } from './games/CarromGame';
-import { BoardRaceGame } from './games/BoardRaceGame';
-import { SudokuChallengeGame } from './games/SudokuChallengeGame';
-import { ChessChallengeGame } from './games/ChessChallengeGame';
-import { QuizGame } from './QuizGame';
 import { GameLaunchSplash } from './GameLaunchSplash';
 import { getIsMuted, playClickSound, playErrorSound, setMuted } from '../utils/audio';
 import { useLanguage, getLocalizedGame } from '../i18n/LanguageContext';
+
+const AviatorCrashGame = lazy(() => import('./games/AviatorCrashGame').then((m) => ({ default: m.AviatorCrashGame })));
+const RoadCrashGame = lazy(() => import('./games/RoadCrashGame').then((m) => ({ default: m.RoadCrashGame })));
+const MinesBetGame = lazy(() => import('./games/MinesBetGame').then((m) => ({ default: m.MinesBetGame })));
+const PlinkoBetGame = lazy(() => import('./games/PlinkoBetGame').then((m) => ({ default: m.PlinkoBetGame })));
+const WheelShowGame = lazy(() => import('./games/WheelShowGame').then((m) => ({ default: m.WheelShowGame })));
+const DragonTigerGame = lazy(() => import('./games/DragonTigerGame').then((m) => ({ default: m.DragonTigerGame })));
+const RouletteGame = lazy(() => import('./games/RouletteGame').then((m) => ({ default: m.RouletteGame })));
+const DiceBetGame = lazy(() => import('./games/DiceBetGame').then((m) => ({ default: m.DiceBetGame })));
+const ColorPredictionGame = lazy(() => import('./games/ColorPredictionGame').then((m) => ({ default: m.ColorPredictionGame })));
+const SlotsMachineGame = lazy(() => import('./games/SlotsMachineGame').then((m) => ({ default: m.SlotsMachineGame })));
+const TableCardBetGame = lazy(() => import('./games/TableCardBetGame').then((m) => ({ default: m.TableCardBetGame })));
+const SportsBettingGame = lazy(() => import('./games/SportsBettingGame').then((m) => ({ default: m.SportsBettingGame })));
+const PenaltyShootoutGame = lazy(() => import('./games/PenaltyShootoutGame').then((m) => ({ default: m.PenaltyShootoutGame })));
+const FlappyJumpGame = lazy(() => import('./games/FlappyJumpGame').then((m) => ({ default: m.FlappyJumpGame })));
+const TicTacToeGame = lazy(() => import('./games/TicTacToeGame').then((m) => ({ default: m.TicTacToeGame })));
+const ArcheryGame = lazy(() => import('./games/ArcheryGame').then((m) => ({ default: m.ArcheryGame })));
+const HorseJumpGame = lazy(() => import('./games/HorseJumpGame').then((m) => ({ default: m.HorseJumpGame })));
+const WordConnectGame = lazy(() => import('./games/WordConnectGame').then((m) => ({ default: m.WordConnectGame })));
+const ActionArenaGame = lazy(() => import('./games/ActionArenaGame').then((m) => ({ default: m.ActionArenaGame })));
+const MobileLegendsGame = lazy(() => import('./games/MobileLegendsGame').then((m) => ({ default: m.MobileLegendsGame })));
+const TempleRun3DGame = lazy(() => import('./games/TempleRun3DGame').then((m) => ({ default: m.TempleRun3DGame })));
+const SubwayRunner3DGame = lazy(() => import('./games/SubwayRunner3DGame').then((m) => ({ default: m.SubwayRunner3DGame })));
+const MatchTileGame = lazy(() => import('./games/MatchTileGame').then((m) => ({ default: m.MatchTileGame })));
+const FruitSliceGame = lazy(() => import('./games/FruitSliceGame').then((m) => ({ default: m.FruitSliceGame })));
+const BubbleShooterGame = lazy(() => import('./games/BubbleShooterGame').then((m) => ({ default: m.BubbleShooterGame })));
+const SlingshotBirdGame = lazy(() => import('./games/SlingshotBirdGame').then((m) => ({ default: m.SlingshotBirdGame })));
+const PoolStrikeGame = lazy(() => import('./games/PoolStrikeGame').then((m) => ({ default: m.PoolStrikeGame })));
+const CarromGame = lazy(() => import('./games/CarromGame').then((m) => ({ default: m.CarromGame })));
+const BoardRaceGame = lazy(() => import('./games/BoardRaceGame').then((m) => ({ default: m.BoardRaceGame })));
+const SudokuChallengeGame = lazy(() => import('./games/SudokuChallengeGame').then((m) => ({ default: m.SudokuChallengeGame })));
+const ChessChallengeGame = lazy(() => import('./games/ChessChallengeGame').then((m) => ({ default: m.ChessChallengeGame })));
+const QuizGame = lazy(() => import('./QuizGame').then((m) => ({ default: m.QuizGame })));
+
+const GameChunkLoader: React.FC<{ isEn: boolean }> = ({ isEn }) => (
+  <div className="min-h-[260px] h-full flex flex-col items-center justify-center gap-3 text-slate-300">
+    <Loader2 className="w-8 h-8 text-amber-400 animate-spin" />
+    <span className="text-xs font-bold text-slate-400">
+      {isEn ? 'Loading game...' : 'গেম লোড হচ্ছে...'}
+    </span>
+  </div>
+);
 
 interface GamePlayModalProps {
   game: MiniGame | null;
@@ -228,15 +238,17 @@ export const GamePlayModal: React.FC<GamePlayModalProps> = ({
         </div>
 
         <div className="bg-[#121826] border border-white/10 rounded-2xl p-3 sm:p-5 shadow-xl">
-          <QuizGame
-            key={game.id}
-            user={user}
-            initialCategory={initialCategory}
-            quizTitle={localizedGame.title}
-            onBack={onClose}
-            onUpdateBalance={(delta, reason, type) => onUpdateBalance(delta, reason, type)}
-            onOpenAuth={onOpenAuth}
-          />
+          <Suspense fallback={<GameChunkLoader isEn={isEn} />}>
+            <QuizGame
+              key={game.id}
+              user={user}
+              initialCategory={initialCategory}
+              quizTitle={localizedGame.title}
+              onBack={onClose}
+              onUpdateBalance={(delta, reason, type) => onUpdateBalance(delta, reason, type)}
+              onOpenAuth={onOpenAuth}
+            />
+          </Suspense>
         </div>
       </div>
     );
@@ -357,6 +369,7 @@ export const GamePlayModal: React.FC<GamePlayModalProps> = ({
               </div>
             )}
 
+            <Suspense fallback={<GameChunkLoader isEn={isEn} />}>
             {(game.id === 'aviator_crash' || game.id === 'aviatrix_crash') && (
               <AviatorCrashGame
                 gameId={game.id}
@@ -501,6 +514,7 @@ export const GamePlayModal: React.FC<GamePlayModalProps> = ({
                 onLoss={handleBetLoss}
               />
             )}
+            </Suspense>
         </div>
       </div>
     );
@@ -961,6 +975,7 @@ export const GamePlayModal: React.FC<GamePlayModalProps> = ({
             : 'h-[calc(100dvh-165px)] min-h-[540px]'
         }`}
       >
+        <Suspense fallback={<GameChunkLoader isEn={isEn} />}>
         {(game.id === 'ludo_king' || game.id === 'ludo_star') && (
           <BoardRaceGame
             gameId={game.id}
@@ -1062,6 +1077,7 @@ export const GamePlayModal: React.FC<GamePlayModalProps> = ({
             onClose={onClose}
           />
         )}
+        </Suspense>
       </div>
     );
   }
@@ -1096,6 +1112,7 @@ export const GamePlayModal: React.FC<GamePlayModalProps> = ({
       </div>
 
       <div className="w-full bg-[#121826] border border-white/12 rounded-3xl p-3 sm:p-5 shadow-2xl text-white">
+          <Suspense fallback={<GameChunkLoader isEn={isEn} />}>
           {game.id === 'pro_archery' && (
             <ArcheryGame
               playerName={playerName}
@@ -1242,6 +1259,7 @@ export const GamePlayModal: React.FC<GamePlayModalProps> = ({
               onClose={onClose}
             />
           )}
+          </Suspense>
       </div>
     </div>
   );

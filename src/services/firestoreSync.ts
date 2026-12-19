@@ -1708,6 +1708,15 @@ export async function adminLoadSecretsFromFirestore(): Promise<AdminSecretSettin
     return {
       notifyTelegramBotToken: String(d.notifyTelegramBotToken || ''),
       notifyTelegramChatId: String(d.notifyTelegramChatId || ''),
+      ...(typeof d.adminUsername === 'string' && d.adminUsername.trim()
+        ? { adminUsername: String(d.adminUsername) }
+        : {}),
+      ...(typeof d.adminPasswordSalt === 'string' && d.adminPasswordSalt.length === 32
+        ? { adminPasswordSalt: String(d.adminPasswordSalt) }
+        : {}),
+      ...(typeof d.adminPasswordHash === 'string' && d.adminPasswordHash.length === 64
+        ? { adminPasswordHash: String(d.adminPasswordHash) }
+        : {}),
     };
   } catch {
     return { notifyTelegramBotToken: '', notifyTelegramChatId: '' };
@@ -1719,10 +1728,65 @@ export async function adminSaveSecretsToFirestore(
 ): Promise<void> {
   const path = 'siteSettings/adminSecrets';
   try {
-    await setDoc(doc(db, 'siteSettings', 'adminSecrets'), {
+    const payload: Record<string, unknown> = {
       id: 'adminSecrets',
       notifyTelegramBotToken: clampStr(secrets.notifyTelegramBotToken || '', 128),
       notifyTelegramChatId: clampStr(secrets.notifyTelegramChatId || '', 64),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'siteSettings', 'adminSecrets'), payload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminLoadPanelCredentials(): Promise<{
+  adminUsername: string;
+  adminPasswordSalt: string;
+  adminPasswordHash: string;
+} | null> {
+  if (!auth.currentUser) return null;
+  const path = 'siteSettings/adminSecrets';
+  try {
+    const snap = await getDoc(doc(db, 'siteSettings', 'adminSecrets'));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    const adminUsername = typeof d.adminUsername === 'string' ? d.adminUsername.trim() : '';
+    const adminPasswordSalt =
+      typeof d.adminPasswordSalt === 'string' ? d.adminPasswordSalt.trim() : '';
+    const adminPasswordHash =
+      typeof d.adminPasswordHash === 'string' ? d.adminPasswordHash.trim() : '';
+    if (
+      adminUsername.length >= 3 &&
+      adminPasswordSalt.length === 32 &&
+      adminPasswordHash.length === 64
+    ) {
+      return { adminUsername, adminPasswordSalt, adminPasswordHash };
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export async function adminSavePanelCredentials(creds: {
+  adminUsername: string;
+  adminPasswordSalt: string;
+  adminPasswordHash: string;
+}): Promise<void> {
+  const path = 'siteSettings/adminSecrets';
+  try {
+    const ref = doc(db, 'siteSettings', 'adminSecrets');
+    const existingSnap = await getDoc(ref);
+    const existingData = existingSnap.exists() ? existingSnap.data() : {};
+    await setDoc(ref, {
+      id: 'adminSecrets',
+      notifyTelegramBotToken: clampStr(String(existingData.notifyTelegramBotToken || ''), 128),
+      notifyTelegramChatId: clampStr(String(existingData.notifyTelegramChatId || ''), 64),
+      adminUsername: clampStr(creds.adminUsername.trim(), 40),
+      adminPasswordSalt: creds.adminPasswordSalt.trim(),
+      adminPasswordHash: creds.adminPasswordHash.trim(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1815,8 +1879,10 @@ export function subscribeSiteSettings(
         notifyTelegramTarget: String(
           d.notifyTelegramTarget ?? DEFAULT_SITE_SETTINGS.notifyTelegramTarget
         ),
+        notifyNtfyEnabled: d.notifyNtfyEnabled !== false,
         notifyOnDeposit: d.notifyOnDeposit !== false,
         notifyOnWithdraw: d.notifyOnWithdraw !== false,
+        notifyOnRegister: d.notifyOnRegister !== false,
         notifyOnSupport: d.notifyOnSupport !== false,
         heroBannerUrl: String(d.heroBannerUrl ?? ''),
         regBannerUrl: String(d.regBannerUrl ?? ''),
@@ -1889,8 +1955,10 @@ export async function adminSaveSiteSettingsToFirestore(
       notifyWhatsappNumber: clampStr(settings.notifyWhatsappNumber || '', 32),
       notifyTelegramEnabled: Boolean(settings.notifyTelegramEnabled),
       notifyTelegramTarget: clampStr(settings.notifyTelegramTarget || '', 128),
+      notifyNtfyEnabled: settings.notifyNtfyEnabled !== false,
       notifyOnDeposit: Boolean(settings.notifyOnDeposit),
       notifyOnWithdraw: Boolean(settings.notifyOnWithdraw),
+      notifyOnRegister: settings.notifyOnRegister !== false,
       notifyOnSupport: Boolean(settings.notifyOnSupport),
       heroBannerUrl: (settings.heroBannerUrl || '').trim().slice(0, 120000),
       regBannerUrl: (settings.regBannerUrl || '').trim().slice(0, 120000),

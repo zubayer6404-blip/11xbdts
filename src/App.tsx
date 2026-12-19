@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { ArrowLeft, ChevronDown, EyeOff, Gamepad2, HelpCircle, Lock } from 'lucide-react';
 import {
@@ -34,26 +34,55 @@ import {
   subscribeSiteSettings,
 } from './services/firestoreSync';
 import { setMuted } from './utils/audio';
+import { sendAdminAlert } from './utils/notify';
 import { resolveEffectiveWinRate, setRuntimeEffectiveWinRate } from './utils/winRate';
 import { MINI_GAMES } from './data/gamesData';
 import { Header } from './components/Header';
 import { LiveTicker } from './components/LiveTicker';
 import { HeroBanner } from './components/HeroBanner';
 import { GameCard } from './components/GameCard';
-import { GamePlayModal } from './components/GamePlayModal';
-import { CashierPage } from './components/CashierPage';
-import { PromotionsView } from './components/PromotionsView';
-import { AdminPanel } from './components/AdminPanel';
-import { SupportPage } from './components/SupportPage';
-import { LoginPage } from './components/LoginPage';
 import { BottomNav } from './components/BottomNav';
 import { Footer } from './components/Footer';
-import { ProfileView } from './components/ProfileView';
-import { RegisterPage } from './components/RegisterPage';
 import { SavePasswordPopup } from './components/SavePasswordPopup';
 import { GameProviders } from './components/GameProviders';
-import { ExternalPortalView } from './components/ExternalPortalView';
 import { useLanguage, getLocalizedGame } from './i18n/LanguageContext';
+
+const GamePlayModal = lazy(() =>
+  import('./components/GamePlayModal').then((m) => ({ default: m.GamePlayModal }))
+);
+const CashierPage = lazy(() =>
+  import('./components/CashierPage').then((m) => ({ default: m.CashierPage }))
+);
+const PromotionsView = lazy(() =>
+  import('./components/PromotionsView').then((m) => ({ default: m.PromotionsView }))
+);
+const AdminPanel = lazy(() =>
+  import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+const SupportPage = lazy(() =>
+  import('./components/SupportPage').then((m) => ({ default: m.SupportPage }))
+);
+const LoginPage = lazy(() =>
+  import('./components/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const RegisterPage = lazy(() =>
+  import('./components/RegisterPage').then((m) => ({ default: m.RegisterPage }))
+);
+const ExternalPortalView = lazy(() =>
+  import('./components/ExternalPortalView').then((m) => ({ default: m.ExternalPortalView }))
+);
+
+const RouteLoadingFallback: React.FC<{ isEn: boolean }> = ({ isEn }) => (
+  <div className="min-h-[45vh] flex flex-col items-center justify-center gap-3 text-slate-300">
+    <div className="w-9 h-9 rounded-full border-2 border-amber-400/25 border-t-amber-400 animate-spin" />
+    <span className="text-xs font-bold tracking-wide text-slate-400">
+      {isEn ? 'Loading...' : 'লোড হচ্ছে...'}
+    </span>
+  </div>
+);
 
 const VIP_SESSION_KEY = 'pp_vip_unlocked';
 
@@ -576,6 +605,14 @@ export default function App() {
         return { ok: false, error: cloudRes.error };
       }
       setTransactions((prev) => [newTx, ...prev]);
+      sendAdminAlert(siteSettings, {
+        type: 'DEPOSIT',
+        username: curUser.name,
+        amount: newTx.amount,
+        method,
+        senderPhone,
+        trxId: cleanTrxId || undefined,
+      });
       return { ok: true };
     } finally {
       depositLockRef.current = false;
@@ -651,6 +688,13 @@ export default function App() {
         prev && prev.id === curUser.id ? { ...prev, balance: cloudRes.balance } : prev
       );
       setTransactions((prev) => [newTx, ...prev]);
+      sendAdminAlert(siteSettings, {
+        type: 'WITHDRAW',
+        username: curUser.name,
+        amount: newTx.amount,
+        method,
+        receiverPhone,
+      });
       return { ok: true };
     } finally {
       withdrawLockRef.current = false;
@@ -770,12 +814,14 @@ export default function App() {
 
         {/* DEDICATED MORE GAMES PORTAL PAGE (/more-games & /vip-club) */}
         {(activeTab === 'more-games' || activeTab === 'vip-club') && (
-          <ExternalPortalView
-            portalUrl={siteSettings.mainSiteUrl || 'https://11xbdt.live/'}
-            hiddenGames={hiddenVipGames}
-            onPlayGame={openGameRoute}
-            onBackHome={() => navigateTo('home')}
-          />
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
+            <ExternalPortalView
+              portalUrl={siteSettings.mainSiteUrl || 'https://11xbdt.live/'}
+              hiddenGames={hiddenVipGames}
+              onPlayGame={openGameRoute}
+              onBackHome={() => navigateTo('home')}
+            />
+          </Suspense>
         )}
 
         {/* DEDICATED QUIZ PAGE (/quiz) — Restored 4 Quiz Cards Grid Matching All Games Format */}
@@ -827,59 +873,68 @@ export default function App() {
 
         {/* DEDICATED DEPOSIT / WITHDRAW CASHIER PAGES (/deposit, /withdraw) */}
         {(activeTab === 'deposit' || activeTab === 'withdraw') && (
-          <CashierPage
-            mode={activeTab === 'withdraw' ? 'withdraw' : 'deposit'}
-            onSwitchMode={(m) => navigateTo(m)}
-            user={user}
-            transactions={transactions}
-            siteSettings={siteSettings}
-            onDepositSubmit={handleDepositSubmit}
-            onWithdrawSubmit={handleWithdrawSubmit}
-            onOpenAuth={() => handleOpenAuthModal('login')}
-            onBackHome={() => navigateTo('home')}
-          />
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
+            <CashierPage
+              mode={activeTab === 'withdraw' ? 'withdraw' : 'deposit'}
+              onSwitchMode={(m) => navigateTo(m)}
+              user={user}
+              transactions={transactions}
+              siteSettings={siteSettings}
+              onDepositSubmit={handleDepositSubmit}
+              onWithdrawSubmit={handleWithdrawSubmit}
+              onOpenAuth={() => handleOpenAuthModal('login')}
+              onBackHome={() => navigateTo('home')}
+            />
+          </Suspense>
         )}
 
         {/* DEDICATED PROMOTIONS PAGE (/promotions) */}
         {activeTab === 'promotions' && (
-          <PromotionsView
-            onOpenDeposit={() => navigateTo('deposit')}
-            onOpenAuth={() => handleOpenAuthModal('login')}
-            isLoggedIn={Boolean(user)}
-            onBackHome={() => navigateTo('home')}
-          />
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
+            <PromotionsView
+              onOpenDeposit={() => navigateTo('deposit')}
+              onOpenAuth={() => handleOpenAuthModal('login')}
+              isLoggedIn={Boolean(user)}
+              onBackHome={() => navigateTo('home')}
+            />
+          </Suspense>
         )}
 
         {/* DEDICATED SUPPORT PAGE (/support) */}
         {activeTab === 'support' && (
-          <SupportPage
-            user={user}
-            siteSettings={siteSettings}
-            onBackHome={() => navigateTo('home')}
-          />
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
+            <SupportPage
+              user={user}
+              siteSettings={siteSettings}
+              onBackHome={() => navigateTo('home')}
+            />
+          </Suspense>
         )}
 
         {/* DEDICATED GAME PAGE (/game/:id) */}
         {activeTab === 'game' && activeGame && (
-          <GamePlayModal
-            game={activeGame}
-            onClose={closeGameRoute}
-            user={user}
-            roundsPlayed={roundsPlayed}
-            onStartRound={() => setRoundsPlayed((prev) => prev + 1)}
-            onOpenDeposit={() => navigateTo('deposit')}
-            onUpdateBalance={(delta, reason, type) =>
-              handleUpdateBalance(delta, reason, type)
-            }
-            onOpenAuth={() => {
-              pendingReturnGameRef.current = activeGame;
-              navigateTo('login');
-            }}
-          />
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
+            <GamePlayModal
+              game={activeGame}
+              onClose={closeGameRoute}
+              user={user}
+              roundsPlayed={roundsPlayed}
+              onStartRound={() => setRoundsPlayed((prev) => prev + 1)}
+              onOpenDeposit={() => navigateTo('deposit')}
+              onUpdateBalance={(delta, reason, type) =>
+                handleUpdateBalance(delta, reason, type)
+              }
+              onOpenAuth={() => {
+                pendingReturnGameRef.current = activeGame;
+                navigateTo('login');
+              }}
+            />
+          </Suspense>
         )}
 
         {/* DEDICATED LOGIN PAGE (/login) */}
         {activeTab === 'login' && (
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
           <LoginPage
             siteName={siteSettings.siteName}
             siteLogoUrl={siteSettings.siteLogoUrl}
@@ -933,10 +988,12 @@ export default function App() {
               }
             }}
           />
+          </Suspense>
         )}
 
         {/* DEDICATED REGISTRATION PAGE (/register) */}
         {activeTab === 'register' && (
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
           <RegisterPage
             siteName={siteSettings.siteName}
             siteLogoUrl={siteSettings.siteLogoUrl}
@@ -948,6 +1005,13 @@ export default function App() {
               if (bonusTx) {
                 setTransactions((prev) => [bonusTx, ...prev]);
               }
+              sendAdminAlert(siteSettings, {
+                type: 'REGISTER',
+                username: newUser.name,
+                phone: newUser.phone,
+                referralCode: newUser.referralCode,
+                amount: bonusTx?.amount || 0,
+              });
               const existingSaved = getSavedLoginCredentials();
               if (
                 !existingSaved ||
@@ -969,10 +1033,12 @@ export default function App() {
               }
             }}
           />
+          </Suspense>
         )}
 
         {/* DEDICATED PROFILE PAGE (/profile) */}
         {activeTab === 'profile' && (
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
           <ProfileView
             user={user}
             transactions={transactions}
@@ -1000,10 +1066,12 @@ export default function App() {
               setTransactions((prev) => mergeTransactionsList(prev, syncedTxs));
             }}
           />
+          </Suspense>
         )}
 
         {/* DEDICATED ADMIN PANEL PAGE (/admin) */}
         {activeTab === 'admin' && (
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
           <AdminPanel
             transactions={transactions}
             currentUserId={user?.id || null}
@@ -1059,6 +1127,7 @@ export default function App() {
             }}
             onBackHome={() => navigateTo('home')}
           />
+          </Suspense>
         )}
       </main>
 

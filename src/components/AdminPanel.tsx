@@ -45,6 +45,7 @@ import {
   adminDeleteAffiliateRequestInFirestore,
   adminLoadSecretsFromFirestore,
   adminSaveSecretsToFirestore,
+  adminLoadPanelCredentials,
   adminUpdateFirestoreUserBalance,
   adminUpdateFirestoreUserVipLevel,
   adminUpdateFirestoreUserReferralCode,
@@ -99,6 +100,8 @@ import {
   AdminSupportSection,
 } from './admin/AdminTutorialsSupportSection';
 import { AdminSettingsSection } from './admin/AdminSettingsSection';
+import { AdminAuthGate } from './admin/AdminAuthGate';
+import { StoredAdminPanelCredentials } from '../utils/adminCredentials';
 
 interface AdminPanelProps {
   transactions: Transaction[];
@@ -203,6 +206,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     !!firebaseUser &&
     firebaseUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
+  const [panelCreds, setPanelCreds] = useState<StoredAdminPanelCredentials | null>(null);
+  const [loadingPanelCreds, setLoadingPanelCreds] = useState(false);
+  const [isPanelUnlocked, setIsPanelUnlocked] = useState(false);
+
+  useEffect(() => {
+    if (!authReady || !isAdminVerified) {
+      setPanelCreds(null);
+      setIsPanelUnlocked(false);
+      setLoadingPanelCreds(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingPanelCreds(true);
+    adminLoadPanelCredentials()
+      .then((creds) => {
+        if (!cancelled) setPanelCreds(creds);
+      })
+      .catch(() => {
+        if (!cancelled) setPanelCreds(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPanelCreds(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, isAdminVerified]);
+
   const refreshLocalUsers = () => {
     setLocalUsers(readLocalUsersAsAdminRecords());
     setLocalTickets(getStoredSupportTickets());
@@ -213,7 +244,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }, [transactions.length, currentUserId]);
 
   useEffect(() => {
-    if (!authReady || !isAdminVerified) {
+    if (!authReady || !isAdminVerified || !isPanelUnlocked) {
       return;
     }
     const unsubData = subscribeAdminCloudData(
@@ -257,7 +288,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       unsubReferrals();
       unsubAffiliateReqs();
     };
-  }, [authReady, isAdminVerified]);
+  }, [authReady, isAdminVerified, isPanelUnlocked]);
 
   const handleGoogleLogin = async () => {
     setLoadingAuth(true);
@@ -1005,7 +1036,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div className="space-y-1.5">
           <h1 className="text-lg font-black text-white">অ্যাডমিন প্যানেল সুরক্ষিত</h1>
           <p className="text-xs text-slate-400 leading-relaxed">
-            সকল ড্যাশবোর্ড, রেজিস্ট্রেশন, রেফারেল বোনাস, ডিপোজিট ও সেটিংস নিয়ন্ত্রণ করতে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে লগইন করুন।
+            ডাটাবেস নিরাপত্তার জন্য প্রথমে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে যাচাই করুন। এরপর ইউজারনেম ও পাসওয়ার্ড দিয়ে প্যানেলে প্রবেশ করতে পারবেন।
           </p>
         </div>
 
@@ -1037,7 +1068,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             className="w-full py-3 rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 disabled:opacity-60 text-slate-950 font-black text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20"
           >
             <LogIn className="w-4 h-4" />
-            <span>{loadingAuth ? 'ভেরিফাই হচ্ছে...' : 'Google দিয়ে অ্যাডমিন লগইন'}</span>
+            <span>{loadingAuth ? 'ভেরিফাই হচ্ছে...' : 'Google দিয়ে অ্যাডমিন যাচাই'}</span>
           </button>
 
           <button
@@ -1050,6 +1081,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </button>
         </div>
       </div>
+    );
+  }
+
+  if (loadingPanelCreds) {
+    return (
+      <div className="max-w-md mx-auto bg-[#111622] border border-amber-500/25 rounded-2xl p-8 text-center space-y-3 shadow-xl">
+        <ShieldCheck className="w-10 h-10 text-amber-400 mx-auto" />
+        <h2 className="text-base font-black text-white">নিরাপত্তা তথ্য লোড হচ্ছে...</h2>
+        <p className="text-xs text-slate-400">অনুগ্রহ করে একটু অপেক্ষা করুন।</p>
+      </div>
+    );
+  }
+
+  if (!isPanelUnlocked) {
+    return (
+      <AdminAuthGate
+        storedCreds={panelCreds}
+        adminEmail={firebaseUser?.email}
+        onCredentialsSaved={(creds) => setPanelCreds(creds)}
+        onUnlocked={() => setIsPanelUnlocked(true)}
+        onBackHome={onBackHome}
+        onGoogleSignOut={() => {
+          setIsPanelUnlocked(false);
+          signOut(auth);
+        }}
+      />
     );
   }
 
@@ -1130,11 +1187,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => signOut(auth)}
+          onClick={() => {
+            setIsPanelUnlocked(false);
+            setMobileMenuOpen(false);
+          }}
+          className="w-full px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 font-bold flex items-center gap-1.5 cursor-pointer"
+        >
+          <Lock className="w-3.5 h-3.5 text-amber-400" />
+          <span>প্যানেল লক করুন</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setIsPanelUnlocked(false);
+            signOut(auth);
+          }}
           className="w-full px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 font-bold flex items-center gap-1.5 cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
-          <span>অ্যাডমিন লগআউট</span>
+          <span>সম্পূর্ণ লগআউট</span>
         </button>
       </div>
     </div>
@@ -1358,6 +1429,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               }}
               onOpenTutorials={() => selectSection('tutorials')}
               onStatusMsg={(msg) => setStatusMsg(msg)}
+              panelCreds={panelCreds}
+              onPanelCredsUpdated={(creds) => setPanelCreds(creds)}
             />
           )}
         </div>

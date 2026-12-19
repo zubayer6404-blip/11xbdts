@@ -353,11 +353,34 @@ service cloud.firestore {
         'id',
         'notifyTelegramBotToken',
         'notifyTelegramChatId',
+        'adminUsername',
+        'adminPasswordSalt',
+        'adminPasswordHash',
         'updatedAt'
       ]) &&
       data.id == 'adminSecrets' &&
       data.notifyTelegramBotToken is string && data.notifyTelegramBotToken.size() <= 128 &&
       data.notifyTelegramChatId is string && data.notifyTelegramChatId.size() <= 64 &&
+      (!('adminUsername' in data) || (
+        data.adminUsername is string &&
+        data.adminUsername.size() >= 3 &&
+        data.adminUsername.size() <= 40 &&
+        data.adminUsername.matches('^[a-zA-Z0-9._-]+$')
+      )) &&
+      (!('adminPasswordSalt' in data) || (
+        data.adminPasswordSalt is string &&
+        data.adminPasswordSalt.size() == 32 &&
+        data.adminPasswordSalt.matches('^[a-f0-9]{32}$')
+      )) &&
+      (!('adminPasswordHash' in data) || (
+        data.adminPasswordHash is string &&
+        data.adminPasswordHash.size() == 64 &&
+        data.adminPasswordHash.matches('^[a-f0-9]{64}$')
+      )) &&
+      (
+        (!('adminUsername' in data) && !('adminPasswordSalt' in data) && !('adminPasswordHash' in data)) ||
+        (('adminUsername' in data) && ('adminPasswordSalt' in data) && ('adminPasswordHash' in data))
+      ) &&
       data.updatedAt is timestamp;
     }
 
@@ -432,8 +455,10 @@ service cloud.firestore {
         'notifyWhatsappNumber',
         'notifyTelegramEnabled',
         'notifyTelegramTarget',
+        'notifyNtfyEnabled',
         'notifyOnDeposit',
         'notifyOnWithdraw',
+        'notifyOnRegister',
         'notifyOnSupport',
         'heroBannerUrl',
         'regBannerUrl',
@@ -486,8 +511,10 @@ service cloud.firestore {
       data.notifyWhatsappNumber is string && data.notifyWhatsappNumber.size() <= 32 &&
       data.notifyTelegramEnabled is bool &&
       data.notifyTelegramTarget is string && data.notifyTelegramTarget.size() <= 128 &&
+      (!('notifyNtfyEnabled' in data) || data.notifyNtfyEnabled is bool) &&
       data.notifyOnDeposit is bool &&
       data.notifyOnWithdraw is bool &&
+      (!('notifyOnRegister' in data) || data.notifyOnRegister is bool) &&
       data.notifyOnSupport is bool &&
       (!('heroBannerUrl' in data) || (data.heroBannerUrl is string && data.heroBannerUrl.size() <= 120000)) &&
       (!('regBannerUrl' in data) || (data.regBannerUrl is string && data.regBannerUrl.size() <= 120000)) &&
@@ -578,8 +605,11 @@ service cloud.firestore {
         incoming().key == lookupKey &&
         incoming().createdAt == request.time &&
         (
-          exists(/databases/$(database)/documents/users/$(incoming().uid)) ||
-          existsAfter(/databases/$(database)/documents/users/$(incoming().uid))
+          isAdmin() ||
+          (
+            !exists(/databases/$(database)/documents/users/$(incoming().uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(incoming().uid))
+          )
         );
       allow update: if isValidId(lookupKey) && isAdmin() &&
         isValidAccountLookup(incoming()) &&
@@ -597,8 +627,11 @@ service cloud.firestore {
         incoming().key == lookupKey &&
         incoming().createdAt == request.time &&
         (
-          exists(/databases/$(database)/documents/users/$(incoming().uid)) ||
-          existsAfter(/databases/$(database)/documents/users/$(incoming().uid))
+          isAdmin() ||
+          (
+            !exists(/databases/$(database)/documents/users/$(incoming().uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(incoming().uid))
+          )
         );
       allow update: if isValidId(lookupKey) && isAdmin() &&
         isValidAccountLookup(incoming()) &&
@@ -676,8 +709,11 @@ service cloud.firestore {
         allow create: if isValidId(userId) && isValidId(docId) &&
           docId == 'info' &&
           (
-            exists(/databases/$(database)/documents/users/$(userId)) ||
-            existsAfter(/databases/$(database)/documents/users/$(userId))
+            isAdmin() ||
+            (
+              !exists(/databases/$(database)/documents/users/$(userId)) &&
+              existsAfter(/databases/$(database)/documents/users/$(userId))
+            )
           ) &&
           isValidUserPrivateInfo(incoming()) &&
           incoming().uid == userId &&

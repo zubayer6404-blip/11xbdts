@@ -6,11 +6,11 @@ import {
   Send,
   HelpCircle,
   CheckCircle2,
-  Phone,
   AlertCircle,
   PlayCircle,
   ExternalLink,
 } from 'lucide-react';
+import { sendAdminAlert } from '../utils/notify';
 import { UserProfile, SiteSettings } from '../types';
 import { submitSupportTicketToFirestore } from '../services/firestoreSync';
 import { saveSupportTicketLocal } from '../utils/storage';
@@ -89,6 +89,12 @@ export const SupportPage: React.FC<SupportPageProps> = ({ user, siteSettings, on
 
     try {
       await submitSupportTicketToFirestore(ticketRecord);
+      sendAdminAlert(siteSettings, {
+        type: 'SUPPORT',
+        username: ticketRecord.username,
+        phone: ticketRecord.phone,
+        message: ticketRecord.message,
+      });
       playSuccessSound();
       setSent(true);
       setMessage('');
@@ -129,7 +135,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({ user, siteSettings, on
       </div>
 
       {/* Contact Channels */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <a
           href={
             siteSettings.whatsappNumber.replace(/[^\d]/g, '')
@@ -182,30 +188,6 @@ export const SupportPage: React.FC<SupportPageProps> = ({ user, siteSettings, on
             </div>
             <div className="text-[11px] text-slate-400 truncate">
               {isEn ? 'Instant Telegram Chat' : 'দ্রুত টেলিগ্রাম সাপোর্ট'}
-            </div>
-          </div>
-        </a>
-
-        <a
-          href={
-            siteSettings.supportPhone.replace(/[^\d+]/g, '')
-              ? `tel:${siteSettings.supportPhone.replace(/[^\d+]/g, '')}`
-              : '#'
-          }
-          className="bg-[#121826] border border-amber-500/20 hover:border-amber-400/50 rounded-2xl p-4 shadow-md flex items-center gap-3 transition-colors"
-        >
-          <div className="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-400/25 text-amber-400 flex items-center justify-center shrink-0">
-            <Phone className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-sm font-black text-white">
-              {isEn ? 'Hotline Support' : 'হটলাইন নাম্বার'}
-            </div>
-            <div className="text-xs text-slate-300 font-mono truncate">
-              {siteSettings.supportPhone || siteSettings.whatsappNumber}
-            </div>
-            <div className="text-[11px] text-slate-400 truncate">
-              {isEn ? 'Average reply: 5–10 mins' : 'গড় রেসপন্স: ৫–১০ মিনিট'}
             </div>
           </div>
         </a>

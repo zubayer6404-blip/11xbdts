@@ -108,6 +108,9 @@ export interface GameOverrideItem {
 export interface AdminSecretSettings {
   notifyTelegramBotToken: string;
   notifyTelegramChatId: string;
+  adminUsername?: string;
+  adminPasswordSalt?: string;
+  adminPasswordHash?: string;
 }
 
 export interface SiteSettings {
@@ -146,8 +149,10 @@ export interface SiteSettings {
   notifyWhatsappNumber: string;
   notifyTelegramEnabled: boolean;
   notifyTelegramTarget: string;
+  notifyNtfyEnabled?: boolean;
   notifyOnDeposit: boolean;
   notifyOnWithdraw: boolean;
+  notifyOnRegister?: boolean;
   notifyOnSupport: boolean;
   heroBannerUrl?: string;
   regBannerUrl?: string;

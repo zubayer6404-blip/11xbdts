@@ -603,6 +603,14 @@
           "type": "number",
           "description": "Admin global win rate percentage (0 to 100) when enabled"
         },
+        "notifyNtfyEnabled": {
+          "type": "boolean",
+          "description": "Whether automatic ntfy mobile push notifications are enabled"
+        },
+        "notifyOnRegister": {
+          "type": "boolean",
+          "description": "Whether admin receives alerts on new user registrations"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -661,6 +669,24 @@
         "notifyTelegramChatId": {
           "type": "string",
           "maxLength": 64
+        },
+        "adminUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "adminPasswordSalt": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 32,
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "adminPasswordHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
         },
         "updatedAt": {
           "type": "string",

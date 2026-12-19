@@ -3,6 +3,7 @@ import express, { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
+import fs from 'fs';
 import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -300,9 +301,98 @@ async function generateQuizBatch(
 }
 
 const app = express();
-app.use(express.json({ limit: '100kb' }));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('X-XSS-Protection', '0');
+  next();
+});
+
+app.use(express.json({ limit: '64kb' }));
+
+const MAX_RATE_BUCKETS = 5000;
+const RATE_CLEANUP_INTERVAL_MS = 5 * 60_000;
+const rateBuckets = new Map<string, number[]>();
+const recentNotifyDedup = new Map<string, number>();
+
+const RATE_WINDOW_MS = 60_000;
+const QUIZ_MAX_PER_IP = 15;
+const QUIZ_MAX_GLOBAL = 120;
+const NOTIFY_MAX_PER_IP = 8;
+const NOTIFY_MAX_GLOBAL = 60;
+const NOTIFY_DEDUP_MS = 15_000;
+const TEST_MAX_PER_WINDOW = 6;
+
+function getClientIp(req: Request): string {
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (typeof cfIp === 'string' && cfIp.trim()) {
+    return cfIp.trim().slice(0, 64);
+  }
+  return (req.ip || 'unknown').slice(0, 64);
+}
+
+function checkRateLimit(key: string, maxRequests: number, windowMs = RATE_WINDOW_MS): boolean {
+  const now = Date.now();
+  const existing = rateBuckets.get(key);
+  const hits = existing ? existing.filter((ts) => now - ts < windowMs) : [];
+  if (hits.length >= maxRequests) {
+    rateBuckets.set(key, hits);
+    return false;
+  }
+  if (!existing && rateBuckets.size >= MAX_RATE_BUCKETS) {
+    const oldestKey = rateBuckets.keys().next().value;
+    if (oldestKey !== undefined) rateBuckets.delete(oldestKey);
+  }
+  hits.push(now);
+  rateBuckets.set(key, hits);
+  return true;
+}
+
+function isDuplicateNotify(fingerprint: string): boolean {
+  const now = Date.now();
+  const prev = recentNotifyDedup.get(fingerprint);
+  if (prev && now - prev < NOTIFY_DEDUP_MS) {
+    return true;
+  }
+  if (recentNotifyDedup.size >= 1000) {
+    const oldestKey = recentNotifyDedup.keys().next().value;
+    if (oldestKey !== undefined) recentNotifyDedup.delete(oldestKey);
+  }
+  recentNotifyDedup.set(fingerprint, now);
+  return false;
+}
+
+const cleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [k, hits] of rateBuckets.entries()) {
+    const fresh = hits.filter((ts) => now - ts < RATE_WINDOW_MS);
+    if (fresh.length === 0) rateBuckets.delete(k);
+    else rateBuckets.set(k, fresh);
+  }
+  for (const [k, ts] of recentNotifyDedup.entries()) {
+    if (now - ts >= NOTIFY_DEDUP_MS) recentNotifyDedup.delete(k);
+  }
+}, RATE_CLEANUP_INTERVAL_MS);
+cleanupTimer.unref?.();
 
 app.post('/api/quiz/generate', async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (
+    !checkRateLimit(`quiz:${ip}`, QUIZ_MAX_PER_IP) ||
+    !checkRateLimit('quiz:__global__', QUIZ_MAX_GLOBAL)
+  ) {
+    res.status(429).json({
+      error: 'Too many quiz requests right now. Please wait a moment and try again.',
+      code: 'RATE_LIMITED',
+    });
+    return;
+  }
+
   if (!process.env.GEMINI_API_KEY) {
     res.status(503).json({
       error: 'Live quiz service is not configured yet (missing API key in Settings > Secrets).',
@@ -384,6 +474,289 @@ app.post('/api/quiz/generate', async (req: Request, res: Response) => {
   }
 });
 
+// --- Automatic Admin Alerts (Telegram Bot + ntfy) ---
+const ADMIN_NOTIFY_EMAIL = 'zubayer6404@gmail.com';
+
+function readFirebaseWebApiKey(): string {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { apiKey?: unknown };
+    return typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function safeClip(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\x00-\x1F\x7F]+/g, ' ').trim().slice(0, maxLen);
+}
+
+function safeNtfyServerUrl(raw?: string): string {
+  const fallback = 'https://ntfy.sh';
+  const candidate = (raw || '').trim();
+  if (!candidate) return fallback;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:') return fallback;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return fallback;
+    }
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return fallback;
+  }
+}
+
+interface ChannelSendResult {
+  ok: boolean;
+  skipped?: boolean;
+  error?: string;
+}
+
+async function sendTelegramAlert(text: string): Promise<ChannelSendResult> {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+  if (!token || !chatId) {
+    return { ok: false, skipped: true, error: 'TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID সেট করা হয়নি' };
+  }
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) {
+      return { ok: false, error: `Telegram error (${resp.status})` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Telegram সংযোগ ব্যর্থ হয়েছে' };
+  }
+}
+
+async function sendNtfyAlert(
+  title: string,
+  text: string,
+  priority: 'default' | 'high' | 'urgent' = 'high',
+  tags: string[] = ['bell']
+): Promise<ChannelSendResult> {
+  const topic = (process.env.NTFY_TOPIC || '').trim();
+  if (!topic || !/^[a-zA-Z0-9_-]{3,128}$/.test(topic)) {
+    return { ok: false, skipped: true, error: 'NTFY_TOPIC সেট করা হয়নি' };
+  }
+  const baseUrl = safeNtfyServerUrl(process.env.NTFY_SERVER);
+  try {
+    const resp = await fetch(`${baseUrl}/${encodeURIComponent(topic)}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        Title: title.replace(/[^\x20-\x7E]/g, '').trim() || 'Admin Alert',
+        Priority: priority,
+        Tags: tags.join(','),
+      },
+      body: text,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) {
+      return { ok: false, error: `ntfy error (${resp.status})` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'ntfy সংযোগ ব্যর্থ হয়েছে' };
+  }
+}
+
+async function verifyAdminBearerToken(req: Request): Promise<boolean> {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) return false;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length < 20) return false;
+  const apiKey = readFirebaseWebApiKey();
+  if (!apiKey) return false;
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(6000),
+      }
+    );
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as {
+      users?: { email?: string; emailVerified?: boolean }[];
+    };
+    const user = data.users?.[0];
+    return (
+      !!user &&
+      typeof user.email === 'string' &&
+      user.email.toLowerCase() === ADMIN_NOTIFY_EMAIL &&
+      user.emailVerified === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/notify/status', (_req: Request, res: Response) => {
+  const telegramConfigured = Boolean(
+    (process.env.TELEGRAM_BOT_TOKEN || '').trim() && (process.env.TELEGRAM_CHAT_ID || '').trim()
+  );
+  const rawTopic = (process.env.NTFY_TOPIC || '').trim();
+  const ntfyConfigured = Boolean(rawTopic && /^[a-zA-Z0-9_-]{3,128}$/.test(rawTopic));
+  res.json({ telegramConfigured, ntfyConfigured });
+});
+
+app.post('/api/notify', async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (
+    !checkRateLimit(`notify:${ip}`, NOTIFY_MAX_PER_IP) ||
+    !checkRateLimit('notify:__global__', NOTIFY_MAX_GLOBAL)
+  ) {
+    res.status(429).json({ ok: false, error: 'Too many requests' });
+    return;
+  }
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const siteName = safeClip(body.siteName, 40) || '11xbdts';
+  const channels = body.channels && typeof body.channels === 'object' ? body.channels : {};
+  const wantTelegram = channels.telegram !== false;
+  const wantNtfy = channels.ntfy !== false;
+  const ev = body.event && typeof body.event === 'object' ? body.event : {};
+  const type = safeClip(ev.type, 20).toUpperCase();
+
+  const username = safeClip(ev.username, 64) || 'অজানা';
+  const phone = safeClip(ev.phone, 32);
+  const method = safeClip(ev.method, 32);
+  const senderPhone = safeClip(ev.senderPhone, 32);
+  const receiverPhone = safeClip(ev.receiverPhone, 32);
+  const trxId = safeClip(ev.trxId, 64);
+  const referralCode = safeClip(ev.referralCode, 32);
+  const message = safeClip(ev.message, 400);
+  const rawAmount = Number(ev.amount);
+  const amountText = Number.isFinite(rawAmount) && rawAmount >= 0 ? `৳${rawAmount.toFixed(0)}` : '';
+  const timeText = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
+
+  let titleAscii = `[${siteName}] Alert`;
+  let bodyLines: string[] = [];
+  let tags: string[] = ['bell'];
+  let priority: 'default' | 'high' | 'urgent' = 'high';
+
+  if (type === 'DEPOSIT') {
+    titleAscii = `[${siteName}] New Deposit ${amountText}`.trim();
+    tags = ['moneybag', 'arrow_down'];
+    bodyLines = [
+      `💰 নতুন ডিপোজিট রিকোয়েস্ট (${siteName})`,
+      `ইউজার: ${username}`,
+      ...(amountText ? [`পরিমাণ: ${amountText}`] : []),
+      ...(method ? [`মাধ্যম: ${method}`] : []),
+      ...(senderPhone ? [`প্রেরক নম্বর: ${senderPhone}`] : []),
+      ...(trxId ? [`TrxID: ${trxId}`] : ['TrxID: দেওয়া হয়নি']),
+      `সময়: ${timeText}`,
+    ];
+  } else if (type === 'WITHDRAW') {
+    titleAscii = `[${siteName}] New Withdraw ${amountText}`.trim();
+    tags = ['warning', 'money_with_wings'];
+    priority = 'urgent';
+    bodyLines = [
+      `💸 নতুন উইথড্র আবেদন (${siteName})`,
+      `ইউজার: ${username}`,
+      ...(amountText ? [`পরিমাণ: ${amountText}`] : []),
+      ...(method ? [`মাধ্যম: ${method}`] : []),
+      ...(receiverPhone ? [`রিসিভার নম্বর: ${receiverPhone}`] : []),
+      `সময়: ${timeText}`,
+    ];
+  } else if (type === 'REGISTER') {
+    titleAscii = `[${siteName}] New User Registered`;
+    tags = ['tada', 'bust_in_silhouette'];
+    priority = 'default';
+    bodyLines = [
+      `🆕 নতুন ইউজার রেজিস্ট্রেশন (${siteName})`,
+      `ইউজারনেম: ${username}`,
+      ...(phone ? [`মোবাইল: ${phone}`] : []),
+      ...(referralCode ? [`রেফারেল কোড: ${referralCode}`] : []),
+      ...(amountText && rawAmount > 0 ? [`সাইনআপ বোনাস: ${amountText}`] : []),
+      `সময়: ${timeText}`,
+    ];
+  } else if (type === 'SUPPORT') {
+    titleAscii = `[${siteName}] New Support Message`;
+    tags = ['speech_balloon'];
+    bodyLines = [
+      `💬 নতুন সাপোর্ট মেসেজ (${siteName})`,
+      `ইউজার: ${username}`,
+      ...(phone ? [`মোবাইল: ${phone}`] : []),
+      ...(message ? [`বার্তা: ${message}`] : []),
+      `সময়: ${timeText}`,
+    ];
+  } else {
+    res.status(400).json({ ok: false, error: 'Invalid event type' });
+    return;
+  }
+
+  const dedupKey = `${type}:${username}:${phone}:${amountText}:${method}:${trxId}:${message.slice(0, 60)}`;
+  if (isDuplicateNotify(dedupKey)) {
+    res.json({ ok: true, deduplicated: true });
+    return;
+  }
+
+  const finalMessage = bodyLines.join('\n');
+
+  const [telegram, ntfy] = await Promise.all([
+    wantTelegram ? sendTelegramAlert(finalMessage) : Promise.resolve({ ok: false, skipped: true }),
+    wantNtfy
+      ? sendNtfyAlert(titleAscii, finalMessage, priority, tags)
+      : Promise.resolve({ ok: false, skipped: true }),
+  ]);
+
+  res.json({
+    ok: telegram.ok || ntfy.ok,
+    telegram,
+    ntfy,
+  });
+});
+
+app.post('/api/notify/test', async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`notify-test:${ip}`, TEST_MAX_PER_WINDOW)) {
+    res.status(429).json({ ok: false, error: 'অনেকবার চেষ্টা করা হয়েছে। ১ মিনিট পর আবার চেষ্টা করুন।' });
+    return;
+  }
+  const isAdmin = await verifyAdminBearerToken(req);
+  if (!isAdmin) {
+    res.status(403).json({ ok: false, error: 'শুধুমাত্র অনুমোদিত অ্যাডমিন টেস্ট নোটিফিকেশন পাঠাতে পারবেন।' });
+    return;
+  }
+
+  const timeText = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
+  const text = `✅ টেস্ট নোটিফিকেশন সফল!\nআপনার ওয়েবসাইটের ডিপোজিট, উইথড্র, রেজিস্ট্রেশন ও সাপোর্ট অ্যালার্ট এখন সক্রিয় আছে।\nসময়: ${timeText}`;
+  const [telegram, ntfy] = await Promise.all([
+    sendTelegramAlert(text),
+    sendNtfyAlert('Admin Notification Test OK', text, 'high', ['white_check_mark', 'bell']),
+  ]);
+
+  res.json({
+    ok: telegram.ok || ntfy.ok,
+    telegram,
+    ntfy,
+  });
+});
+
 async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -394,8 +767,27 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+        etag: true,
+      })
+    );
+    app.use(
+      express.static(distPath, {
+        maxAge: '1h',
+        etag: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
