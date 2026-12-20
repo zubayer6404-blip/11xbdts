@@ -530,6 +530,33 @@ export async function syncPlayerToFirestore(
             updatedAt: serverTimestamp(),
           });
         }
+        const unameKey = await getUsernameLookupKey(username);
+        const phoneKey = await getPhoneLookupKey(phone);
+        const passHash = await sha256Hex(password);
+        const unameRef = doc(db, 'usernames', unameKey);
+        const unameSnap = await getDoc(unameRef);
+        if (!unameSnap.exists()) {
+          await setDoc(unameRef, {
+            key: unameKey,
+            uid: safeUid,
+            username,
+            passHash,
+            createdAt: serverTimestamp(),
+          });
+        }
+        if (phoneKey) {
+          const phoneRef = doc(db, 'phoneLookups', phoneKey);
+          const phoneSnap = await getDoc(phoneRef);
+          if (!phoneSnap.exists()) {
+            await setDoc(phoneRef, {
+              key: phoneKey,
+              uid: safeUid,
+              username,
+              passHash,
+              createdAt: serverTimestamp(),
+            });
+          }
+        }
       }
     }
   } catch (error) {
@@ -1302,6 +1329,34 @@ export async function submitSupportTicketToFirestore(
   }
 }
 
+export async function adminSyncLocalTicketsToFirestore(
+  tickets: SupportTicket[]
+): Promise<number> {
+  if (!auth.currentUser || tickets.length === 0) return 0;
+  let synced = 0;
+  for (const ticket of tickets.slice(0, 100)) {
+    const safeId = sanitizeId(ticket.id, 64);
+    try {
+      const ref = doc(db, 'supportTickets', safeId);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await submitSupportTicketToFirestore({
+          id: safeId,
+          userId: ticket.userId || 'guest',
+          username: ticket.username || 'Guest',
+          phone: ticket.phone,
+          message: ticket.message,
+          date: ticket.date || 'আজ',
+        });
+        synced += 1;
+      }
+    } catch {
+      // skip invalid or inaccessible legacy ticket without halting batch
+    }
+  }
+  return synced;
+}
+
 export function subscribeAdminSupportTickets(
   onTickets: (tickets: SupportTicket[]) => void,
   onError: (err: Error) => void
@@ -1907,6 +1962,15 @@ export function subscribeSiteSettings(
       // Fall back silently to stored/default settings if offline or not yet created
     }
   );
+}
+
+export async function hasSiteSettingsInFirestore(): Promise<boolean | null> {
+  try {
+    const snap = await getDoc(doc(db, 'siteSettings', 'main'));
+    return snap.exists();
+  } catch {
+    return null;
+  }
 }
 
 export async function adminSaveSiteSettingsToFirestore(

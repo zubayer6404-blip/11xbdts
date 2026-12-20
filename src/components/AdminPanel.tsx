@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   ShieldCheck,
@@ -18,6 +18,8 @@ import {
   Gamepad2,
   Video,
   ExternalLink,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { User as FirebaseUser, signInWithPopup, signOut } from 'firebase/auth';
 import {
@@ -57,8 +59,10 @@ import {
   adminDirectTransactionInFirestore,
   syncPlayerToFirestore,
   adminSyncLocalAccountsToFirestore,
+  adminSyncLocalTicketsToFirestore,
   adminUpdateSupportTicketStatus,
   adminDeleteSupportTicket,
+  hasSiteSettingsInFirestore,
   adminSaveSiteSettingsToFirestore,
   fetchPlayerProfileFromFirestore,
 } from '../services/firestoreSync';
@@ -190,6 +194,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [processingTxId, setProcessingTxId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [loadingAuth, setLoadingAuth] = useState(false);
+  const [unauthorizedHost, setUnauthorizedHost] = useState<string>('');
+  const [copiedHost, setCopiedHost] = useState(false);
+  const autoCloudSyncedRef = useRef(false);
 
   const [draftSettings, setDraftSettings] = useState<SiteSettings>(siteSettings);
   const [draftSecrets, setDraftSecrets] = useState<AdminSecretSettings>({
@@ -282,6 +289,43 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
     adminLoadSecretsFromFirestore().then((sec) => setDraftSecrets(sec));
 
+    if (!autoCloudSyncedRef.current) {
+      autoCloudSyncedRef.current = true;
+      (async () => {
+        const notes: string[] = [];
+        try {
+          const exists = await hasSiteSettingsInFirestore();
+          if (exists === false) {
+            await adminSaveSiteSettingsToFirestore(siteSettings);
+            notes.push('সাইট সেটিংস');
+          }
+        } catch {
+          // ignore transient settings bootstrap failure
+        }
+        try {
+          const localRecs = getAllRegisteredUsersForAdmin();
+          if (localRecs.length > 0) {
+            const count = await adminSyncLocalAccountsToFirestore(localRecs);
+            if (count > 0) notes.push(`${count}টি ইউজার অ্যাকাউন্ট`);
+          }
+        } catch {
+          // ignore transient user sync failure
+        }
+        try {
+          const localTkts = getStoredSupportTickets();
+          if (localTkts.length > 0) {
+            const count = await adminSyncLocalTicketsToFirestore(localTkts);
+            if (count > 0) notes.push(`${count}টি সাপোর্ট বার্তা`);
+          }
+        } catch {
+          // ignore transient ticket sync failure
+        }
+        if (notes.length > 0) {
+          setStatusMsg(`অটো ক্লাউড সিঙ্ক সম্পন্ন: ${notes.join(', ')} Firebase-এ ব্যাকআপ করা হয়েছে।`);
+        }
+      })();
+    }
+
     return () => {
       unsubData();
       unsubTickets();
@@ -293,12 +337,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const handleGoogleLogin = async () => {
     setLoadingAuth(true);
     setStatusMsg('');
+    setUnauthorizedHost('');
     try {
       await signInWithPopup(auth, googleProvider);
       playSuccessSound();
-    } catch (err) {
+    } catch (err: unknown) {
       playErrorSound();
-      setStatusMsg(err instanceof Error ? err.message : 'সাইন ইন ব্যর্থ হয়েছে।');
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const message = err instanceof Error ? err.message : '';
+      if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setUnauthorizedHost(host);
+        setStatusMsg(
+          `এই ডোমেইনটি (${host}) এখনো Firebase-এ অনুমোদিত নয়। নিচের বাটন থেকে ডোমেইনটি কপি করে Firebase Authorized Domains-এ যুক্ত করুন।`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setStatusMsg('ব্রাউজারে পপআপ ব্লক করা হয়েছে। পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setStatusMsg('সাইন-ইন পপআপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন।');
+      } else {
+        setStatusMsg(message || 'সাইন ইন ব্যর্থ হয়েছে।');
+      }
     } finally {
       setLoadingAuth(false);
     }
@@ -797,15 +859,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     };
 
     try {
-      saveSiteSettings(cleaned);
-      onUpdateSiteSettings(cleaned);
       await adminSaveSiteSettingsToFirestore(cleaned);
       await adminSaveSecretsToFirestore(draftSecrets);
+      saveSiteSettings(cleaned);
+      onUpdateSiteSettings(cleaned);
       playSuccessSound();
-      setStatusMsg('সকল সেটিংস (পেমেন্ট, লোগো, ব্যানার ও নোটিফিকেশন) লাইভে আপডেট হয়েছে!');
+      setStatusMsg('সকল সেটিংস (পেমেন্ট, লোগো, ব্যানার ও নোটিফিকেশন) Firebase-এ স্থায়ীভাবে সেভ ও লাইভে আপডেট হয়েছে!');
     } catch (err) {
       playErrorSound();
-      setStatusMsg(err instanceof Error ? err.message : 'সেটিংস সেভ ব্যর্থ হয়েছে।');
+      setStatusMsg(err instanceof Error ? err.message : 'Firebase-এ সেটিংস সেভ ব্যর্থ হয়েছে। ইন্টারনেট সংযোগ পরীক্ষা করুন।');
     } finally {
       setSavingSettings(false);
     }
@@ -814,15 +876,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const persistQuickPartialSettings = async (patch: Partial<SiteSettings>, message: string) => {
     const next: SiteSettings = { ...siteSettings, ...patch };
     try {
+      await adminSaveSiteSettingsToFirestore(next);
       saveSiteSettings(next);
       onUpdateSiteSettings(next);
       setDraftSettings(next);
-      await adminSaveSiteSettingsToFirestore(next);
       playSuccessSound();
       setStatusMsg(message);
     } catch (err) {
       playErrorSound();
-      setStatusMsg(err instanceof Error ? err.message : 'আপডেট ব্যর্থ হয়েছে।');
+      setStatusMsg(err instanceof Error ? err.message : 'Firebase-এ আপডেট ব্যর্থ হয়েছে।');
     }
   };
 
@@ -1055,8 +1117,41 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         )}
 
         {statusMsg && (
-          <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-200 text-xs font-bold">
-            {statusMsg}
+          <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-100 text-xs font-bold space-y-2.5 text-left">
+            <div>{statusMsg}</div>
+            {unauthorizedHost && (
+              <div className="space-y-2 pt-1 border-t border-amber-400/20">
+                <div className="flex items-center gap-2 bg-[#0A0E17] border border-white/15 rounded-lg px-2.5 py-2">
+                  <code className="text-[11px] font-mono text-amber-300 truncate flex-1">
+                    {unauthorizedHost}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(unauthorizedHost);
+                      setCopiedHost(true);
+                      setTimeout(() => setCopiedHost(false), 1800);
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    {copiedHost ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedHost ? 'কপি হয়েছে' : 'কপি'}</span>
+                  </button>
+                </div>
+                <a
+                  href="https://console.firebase.google.com/project/gen-lang-client-0318251266/authentication/settings"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-2 px-3 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <span>Firebase Authorized Domains খুলুন</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <p className="text-[11px] text-slate-300 font-medium leading-relaxed">
+                  ওপেন করে <b>Authorized domains → Add domain</b>-এ ডোমেইনটি বসিয়ে <b>Add</b> দিন, তারপর এখানে এসে আবার গুগল দিয়ে লগইন করুন।
+                </p>
+              </div>
+            )}
           </div>
         )}
 

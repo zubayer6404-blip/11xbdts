@@ -137,10 +137,24 @@ service cloud.firestore {
             next.totalBetsCount <= prev.totalBetsCount + 1
           ) ||
           (
-            txData.type in ['GAME_WIN', 'BET_WON', 'BET_CASHOUT', 'QUIZ_WIN'] &&
+            txData.type in ['GAME_WIN', 'BET_WON', 'BET_CASHOUT'] &&
             txData.status == 'COMPLETED' &&
             txData.amount > 0 &&
             txData.amount <= 25000 &&
+            next.balance >= prev.balance + txData.amount - 0.02 &&
+            next.balance <= prev.balance + txData.amount + 0.02 &&
+            next.totalEarnings >= prev.totalEarnings &&
+            next.totalEarnings <= prev.totalEarnings + txData.amount + 0.02 &&
+            next.winsCount == prev.winsCount + 1 &&
+            next.lossCount == prev.lossCount &&
+            next.totalBetsCount >= prev.totalBetsCount &&
+            next.totalBetsCount <= prev.totalBetsCount + 1
+          ) ||
+          (
+            txData.type == 'QUIZ_WIN' &&
+            txData.status == 'COMPLETED' &&
+            txData.amount > 0 &&
+            txData.amount <= 100 &&
             next.balance >= prev.balance + txData.amount - 0.02 &&
             next.balance <= prev.balance + txData.amount + 0.02 &&
             next.totalEarnings >= prev.totalEarnings &&
@@ -231,9 +245,12 @@ service cloud.firestore {
       return data.keys().hasAll(['key', 'uid', 'username', 'passHash', 'createdAt']) &&
       data.keys().hasOnly(['key', 'uid', 'username', 'passHash', 'createdAt']) &&
       isValidId(data.key) &&
+      data.key.size() == 64 &&
+      data.key.matches('^[a-f0-9]{64}$') &&
       isValidId(data.uid) &&
       data.username is string && data.username.size() >= 1 && data.username.size() <= 64 &&
       data.passHash is string && data.passHash.size() == 64 &&
+      data.passHash.matches('^[a-f0-9]{64}$') &&
       data.createdAt is timestamp;
     }
 
@@ -494,9 +511,9 @@ service cloud.firestore {
       (!('bankAccountType' in data) || (data.bankAccountType is string && data.bankAccountType.size() <= 24)) &&
       (!('bankEnabled' in data) || data.bankEnabled is bool) &&
       (!('defaultPaymentMethod' in data) || (data.defaultPaymentMethod is string && data.defaultPaymentMethod.size() <= 24)) &&
-      data.minDeposit is number && data.minDeposit >= 1 &&
-      data.maxDeposit is number && data.maxDeposit >= data.minDeposit &&
-      data.minWithdraw is number && data.minWithdraw >= 1 &&
+      data.minDeposit is number && data.minDeposit >= 1 && data.minDeposit <= 1000000 &&
+      data.maxDeposit is number && data.maxDeposit >= data.minDeposit && data.maxDeposit <= 1000000 &&
+      data.minWithdraw is number && data.minWithdraw >= 1 && data.minWithdraw <= 1000000 &&
       data.depositsEnabled is bool &&
       data.withdrawalsEnabled is bool &&
       data.whatsappNumber is string && data.whatsappNumber.size() <= 64 &&
@@ -541,6 +558,7 @@ service cloud.firestore {
         'lastTxId' in next &&
         isValidId(next.lastTxId) &&
         next.lastTxId.size() <= 64 &&
+        (!('recentTxIds' in next) || (next.recentTxIds is list && next.recentTxIds.size() <= 1 && (next.recentTxIds.size() == 0 || next.recentTxIds[0] == next.lastTxId))) &&
         !exists(/databases/$(database)/documents/transactions/$(next.lastTxId)) &&
         existsAfter(/databases/$(database)/documents/transactions/$(next.lastTxId)) &&
         getAfter(/databases/$(database)/documents/transactions/$(next.lastTxId)).data.id == next.lastTxId &&
@@ -554,6 +572,7 @@ service cloud.firestore {
       return txData.type == 'BONUS' &&
         txData.status == 'COMPLETED' &&
         txData.amount > 0 &&
+        txData.amount <= 5000 &&
         !exists(/databases/$(database)/documents/users/$(txData.userId)) &&
         existsAfter(/databases/$(database)/documents/users/$(txData.userId)) &&
         getAfter(/databases/$(database)/documents/users/$(txData.userId)).data.lastTxId == transactionId &&
@@ -653,13 +672,18 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
+            !('customWinRate' in incoming()) &&
             incoming().totalEarnings == 0 &&
             incoming().totalBetsCount == 0 &&
             incoming().winsCount == 0 &&
             incoming().lossCount == 0 &&
             incoming().vipLevel == 1 &&
             (
-              incoming().balance == 0 ||
+              (
+                incoming().balance == 0 &&
+                !('lastTxId' in incoming()) &&
+                (!('recentTxIds' in incoming()) || incoming().recentTxIds.size() == 0)
+              ) ||
               isValidSignupBonusCreate(userId, incoming())
             )
           )
@@ -687,6 +711,7 @@ service cloud.firestore {
             incoming().lastTxId is string &&
             isValidId(incoming().lastTxId) &&
             incoming().lastTxId.size() <= 64 &&
+            (!('recentTxIds' in incoming()) || (incoming().recentTxIds is list && incoming().recentTxIds.size() >= 1 && incoming().recentTxIds.size() <= 30 && incoming().recentTxIds[0] == incoming().lastTxId)) &&
             (!('lastTxId' in existing()) || incoming().lastTxId != existing().lastTxId) &&
             !exists(/databases/$(database)/documents/transactions/$(incoming().lastTxId)) &&
             existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)) &&
@@ -761,18 +786,46 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/users/$(incoming().userId)) &&
             incoming().type != 'BONUS' &&
             (
-              incoming().type != 'DEPOSIT' ||
               (
+                incoming().type == 'DEPOSIT' &&
                 incoming().status == 'PENDING' &&
                 incoming().amount >= 1 &&
+                incoming().amount <= 1000000 &&
                 (!('trxId' in incoming()) || (incoming().trxId is string && incoming().trxId.size() <= 64))
-              )
-            ) &&
-            (
-              incoming().type != 'WITHDRAW' ||
+              ) ||
               (
+                incoming().type == 'WITHDRAW' &&
                 incoming().status == 'PENDING' &&
                 incoming().amount >= 1 &&
+                incoming().amount <= 1000000 &&
+                getAfter(/databases/$(database)/documents/users/$(incoming().userId)).data.lastTxId == transactionId
+              ) ||
+              (
+                incoming().type == 'GAME_ENTRY' &&
+                incoming().status == 'COMPLETED' &&
+                incoming().amount > 0 &&
+                incoming().amount <= 25000 &&
+                getAfter(/databases/$(database)/documents/users/$(incoming().userId)).data.lastTxId == transactionId
+              ) ||
+              (
+                incoming().type == 'GAME_LOSS' &&
+                incoming().status == 'COMPLETED' &&
+                incoming().amount >= 0 &&
+                incoming().amount <= 10 &&
+                getAfter(/databases/$(database)/documents/users/$(incoming().userId)).data.lastTxId == transactionId
+              ) ||
+              (
+                incoming().type == 'QUIZ_WIN' &&
+                incoming().status == 'COMPLETED' &&
+                incoming().amount > 0 &&
+                incoming().amount <= 100 &&
+                getAfter(/databases/$(database)/documents/users/$(incoming().userId)).data.lastTxId == transactionId
+              ) ||
+              (
+                incoming().type in ['GAME_WIN', 'BET_WON', 'BET_CASHOUT'] &&
+                incoming().status == 'COMPLETED' &&
+                incoming().amount > 0 &&
+                incoming().amount <= 25000 &&
                 getAfter(/databases/$(database)/documents/users/$(incoming().userId)).data.lastTxId == transactionId
               )
             )

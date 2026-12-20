@@ -85,10 +85,9 @@ export const SupportPage: React.FC<SupportPageProps> = ({ user, siteSettings, on
       date: dateLabel,
     };
 
-    saveSupportTicketLocal({ ...ticketRecord, status: 'OPEN' });
-
     try {
       await submitSupportTicketToFirestore(ticketRecord);
+      saveSupportTicketLocal({ ...ticketRecord, status: 'OPEN' });
       sendAdminAlert(siteSettings, {
         type: 'SUPPORT',
         username: ticketRecord.username,
@@ -99,9 +98,11 @@ export const SupportPage: React.FC<SupportPageProps> = ({ user, siteSettings, on
       setSent(true);
       setMessage('');
     } catch {
-      playSuccessSound();
-      setSent(true);
-      setMessage('');
+      setErrorText(
+        isEn
+          ? 'Could not save your message to the server. Please check your internet connection and try again.'
+          : 'বার্তাটি সার্ভারে সংরক্ষণ করা যায়নি। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
+      );
     } finally {
       setSending(false);
     }

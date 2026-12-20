@@ -12,6 +12,7 @@ import {
 } from '../utils/storage';
 import {
   loginPlayerFromFirestore,
+  registerPlayerInFirestore,
   fetchPlayerProfileFromFirestore,
 } from '../services/firestoreSync';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -91,30 +92,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
     setLoading(true);
     try {
-      const existingAccount = findAccountRecord(idVal);
       let loggedUser: UserProfile | null = null;
+      let cloudFailed = false;
 
-      if (existingAccount) {
-        if (existingAccount.password !== password) {
-          playErrorSound();
-          setErrorMsg(
-            isEn
-              ? 'Incorrect password! Please try again.'
-              : 'ভুল পাসওয়ার্ড! সঠিক পাসওয়ার্ড দিয়ে চেষ্টা করুন।'
-          );
-          setLoading(false);
-          return;
-        }
-        loggedUser = existingAccount.profile;
-        const cloudLatest = await fetchPlayerProfileFromFirestore(loggedUser.id);
-        if (cloudLatest && cloudLatest.exists) {
-          loggedUser = {
-            ...loggedUser,
-            balance: cloudLatest.balance,
-            totalEarnings: Math.max(loggedUser.totalEarnings, cloudLatest.totalEarnings),
-          };
-        }
-      } else {
+      try {
         const cloudLogin = await loginPlayerFromFirestore(idVal, password);
         if (cloudLogin.status === 'WRONG_PASSWORD') {
           playErrorSound();
@@ -126,18 +107,59 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           setLoading(false);
           return;
         }
-        if (cloudLogin.status === 'NOT_FOUND') {
+        if (cloudLogin.status === 'OK') {
+          loggedUser = cloudLogin.profile;
+          registerAccountRecord(loggedUser, password);
+        }
+      } catch {
+        cloudFailed = true;
+      }
+
+      if (!loggedUser) {
+        const existingAccount = findAccountRecord(idVal);
+        if (!existingAccount) {
           playErrorSound();
           setErrorMsg(
-            isEn
-              ? 'No account found with that username or mobile number! Please register first.'
-              : 'এই ইউজার নেম বা মোবাইল নম্বরে কোনো অ্যাকাউন্ট পাওয়া যায়নি! অনুগ্রহ করে আগে রেজিস্টার করুন।'
+            cloudFailed
+              ? isEn
+                ? 'Could not connect to database! Check your internet and try again.'
+                : 'ডাটাবেজে সংযোগ করা যাচ্ছে না! ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
+              : isEn
+                ? 'No account found with that username or mobile number! Please register first.'
+                : 'এই ইউজার নেম বা মোবাইল নম্বরে কোনো অ্যাকাউন্ট পাওয়া যায়নি! অনুগ্রহ করে আগে রেজিস্টার করুন।'
           );
           setLoading(false);
           return;
         }
-        loggedUser = cloudLogin.profile;
-        registerAccountRecord(loggedUser, password);
+        if (existingAccount.password !== password) {
+          playErrorSound();
+          setErrorMsg(
+            isEn
+              ? 'Incorrect password! Please try again.'
+              : 'ভুল পাসওয়ার্ড! সঠিক পাসওয়ার্ড দিয়ে চেষ্টা করুন।'
+          );
+          setLoading(false);
+          return;
+        }
+        loggedUser = existingAccount.profile;
+
+        // Auto-migrate legacy local-only account into Firestore so it works on all domains
+        if (!cloudFailed) {
+          try {
+            const cloudLatest = await fetchPlayerProfileFromFirestore(loggedUser.id);
+            if (!cloudLatest || !cloudLatest.exists) {
+              await registerPlayerInFirestore(loggedUser, password);
+            } else {
+              loggedUser = {
+                ...loggedUser,
+                balance: cloudLatest.balance,
+                totalEarnings: Math.max(loggedUser.totalEarnings, cloudLatest.totalEarnings),
+              };
+            }
+          } catch {
+            // keep local login working if transient migration error occurs
+          }
+        }
       }
 
       if (rememberMe) {

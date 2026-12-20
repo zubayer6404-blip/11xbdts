@@ -299,9 +299,9 @@
         "key": {
           "type": "string",
           "description": "SHA-256 hex digest of normalized identifier",
-          "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
         },
         "uid": {
           "type": "string",
@@ -320,7 +320,8 @@
           "type": "string",
           "description": "SHA-256 hex digest of user password",
           "maxLength": 64,
-          "minLength": 64
+          "minLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
         },
         "createdAt": {
           "type": "string",
