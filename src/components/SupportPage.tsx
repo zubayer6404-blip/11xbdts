@@ -1,20 +1,15 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   ArrowLeft,
   Headphones,
   MessageCircle,
   Send,
   HelpCircle,
-  CheckCircle2,
-  AlertCircle,
   PlayCircle,
   ExternalLink,
 } from 'lucide-react';
-import { sendAdminAlert } from '../utils/notify';
 import { UserProfile, SiteSettings } from '../types';
-import { submitSupportTicketToFirestore } from '../services/firestoreSync';
-import { saveSupportTicketLocal } from '../utils/storage';
-import { playClickSound, playSuccessSound } from '../utils/audio';
+import { playClickSound } from '../utils/audio';
 import { useLanguage } from '../i18n/LanguageContext';
 
 interface SupportPageProps {
@@ -23,13 +18,8 @@ interface SupportPageProps {
   onBackHome: () => void;
 }
 
-export const SupportPage: React.FC<SupportPageProps> = ({ user, siteSettings, onBackHome }) => {
+export const SupportPage: React.FC<SupportPageProps> = ({ siteSettings, onBackHome }) => {
   const { isEn } = useLanguage();
-  const [contactPhone, setContactPhone] = useState(user?.phone || '');
-  const [message, setMessage] = useState('');
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [errorText, setErrorText] = useState('');
 
   const faqs = [
     {
@@ -57,56 +47,6 @@ export const SupportPage: React.FC<SupportPageProps> = ({ user, siteSettings, on
         : 'প্রতিটি গেমের নির্ধারিত স্কোর ও মাল্টিপ্লায়ার অনুযায়ী আপনার এন্ট্রি ফি গুণ হয়ে সরাসরি মূল ব্যালেন্সে যোগ হয়।',
     },
   ];
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanMsg = message.trim();
-    if (!cleanMsg || sending) return;
-
-    setSending(true);
-    setSent(false);
-    setErrorText('');
-
-    const now = new Date();
-    const dateLabel =
-      now.toLocaleDateString(isEn ? 'en-US' : 'bn-BD') +
-      ', ' +
-      now.toLocaleTimeString(isEn ? 'en-US' : 'bn-BD', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-
-    const ticketRecord = {
-      id: 'tkt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-      userId: user?.id || 'guest',
-      username: user?.name || (isEn ? 'Guest' : 'অতিথি'),
-      phone: (contactPhone || user?.phone || '').trim() || undefined,
-      message: cleanMsg,
-      date: dateLabel,
-    };
-
-    try {
-      await submitSupportTicketToFirestore(ticketRecord);
-      saveSupportTicketLocal({ ...ticketRecord, status: 'OPEN' });
-      sendAdminAlert(siteSettings, {
-        type: 'SUPPORT',
-        username: ticketRecord.username,
-        phone: ticketRecord.phone,
-        message: ticketRecord.message,
-      });
-      playSuccessSound();
-      setSent(true);
-      setMessage('');
-    } catch {
-      setErrorText(
-        isEn
-          ? 'Could not save your message to the server. Please check your internet connection and try again.'
-          : 'বার্তাটি সার্ভারে সংরক্ষণ করা যায়নি। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
-      );
-    } finally {
-      setSending(false);
-    }
-  };
 
   return (
     <div className="max-w-3xl mx-auto space-y-5">
@@ -145,23 +85,13 @@ export const SupportPage: React.FC<SupportPageProps> = ({ user, siteSettings, on
           }
           target="_blank"
           rel="noopener noreferrer"
-          className="bg-[#121826] border border-emerald-500/20 hover:border-emerald-400/50 rounded-2xl p-4 shadow-md flex items-center gap-3 transition-colors"
+          className="bg-[#121826] border border-emerald-500/20 hover:border-emerald-400/50 rounded-2xl p-5 shadow-md flex items-center gap-3.5 transition-colors"
         >
           <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-400/25 text-emerald-400 flex items-center justify-center shrink-0">
             <MessageCircle className="w-5 h-5" />
           </div>
-          <div className="min-w-0">
-            <div className="text-sm font-black text-white">
-              {isEn ? 'WhatsApp Support' : 'হোয়াটসঅ্যাপ সাপোর্ট'}
-            </div>
-            <div className="text-xs text-slate-300 font-mono truncate">
-              {siteSettings.whatsappNumber}
-            </div>
-            <div className="text-[11px] text-slate-400 truncate">
-              {isEn && /[\u0980-\u09FF]/.test(siteSettings.supportHours || '')
-                ? '24 Hours · 7 Days a Week'
-                : siteSettings.supportHours}
-            </div>
+          <div className="text-sm sm:text-base font-black text-white">
+            {isEn ? 'WhatsApp Support' : 'হোয়াটসঅ্যাপ সাপোর্ট'}
           </div>
         </a>
 
@@ -175,87 +105,15 @@ export const SupportPage: React.FC<SupportPageProps> = ({ user, siteSettings, on
           }
           target="_blank"
           rel="noopener noreferrer"
-          className="bg-[#121826] border border-sky-500/20 hover:border-sky-400/50 rounded-2xl p-4 shadow-md flex items-center gap-3 transition-colors"
+          className="bg-[#121826] border border-sky-500/20 hover:border-sky-400/50 rounded-2xl p-5 shadow-md flex items-center gap-3.5 transition-colors"
         >
           <div className="w-11 h-11 rounded-xl bg-sky-500/15 border border-sky-400/25 text-sky-400 flex items-center justify-center shrink-0">
             <Send className="w-5 h-5" />
           </div>
-          <div className="min-w-0">
-            <div className="text-sm font-black text-white">
-              {isEn ? 'Telegram Support' : 'টেলিগ্রাম সাপোর্ট'}
-            </div>
-            <div className="text-xs text-slate-300 font-mono truncate">
-              {siteSettings.telegramSupport || '@support'}
-            </div>
-            <div className="text-[11px] text-slate-400 truncate">
-              {isEn ? 'Instant Telegram Chat' : 'দ্রুত টেলিগ্রাম সাপোর্ট'}
-            </div>
+          <div className="text-sm sm:text-base font-black text-white">
+            {isEn ? 'Telegram Support' : 'টেলিগ্রাম সাপোর্ট'}
           </div>
         </a>
-      </div>
-
-      {/* Direct Support Ticket Form */}
-      <div className="bg-[#121826] border border-white/10 rounded-2xl p-5 shadow-md space-y-3">
-        <h2 className="text-sm font-black text-amber-300">
-          {isEn ? 'Send Direct Message' : 'সরাসরি বার্তা পাঠান'}
-        </h2>
-        {sent && (
-          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-xs font-bold flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>
-              {isEn
-                ? 'Your message has been saved and sent to our admin support team.'
-                : 'আপনার বার্তা সাপোর্ট টিমের কাছে পৌঁছেছে। অ্যাডমিন শীঘ্রই যাচাই করে ব্যবস্থা নেবেন।'}
-            </span>
-          </div>
-        )}
-        {errorText && (
-          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs font-bold flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{errorText}</span>
-          </div>
-        )}
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <input
-            type="tel"
-            value={contactPhone}
-            onChange={(e) => setContactPhone(e.target.value)}
-            placeholder={
-              isEn
-                ? 'Your contact mobile number (Optional)'
-                : 'আপনার যোগাযোগের মোবাইল নম্বর (ঐচ্ছিক)'
-            }
-            className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
-          />
-          <textarea
-            rows={3}
-            maxLength={1000}
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            placeholder={
-              isEn
-                ? 'Describe your issue or transaction details...'
-                : 'আপনার সমস্যা বা লেনদেনের তথ্য বিস্তারিত লিখুন...'
-            }
-            className="w-full rounded-xl bg-[#0A0E17] border border-white/15 p-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
-          />
-          <button
-            type="submit"
-            disabled={sending || !message.trim()}
-            className="px-5 py-2.5 bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 disabled:opacity-60 text-slate-950 font-black rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>
-              {sending
-                ? isEn
-                  ? 'Sending...'
-                  : 'পাঠানো হচ্ছে...'
-                : isEn
-                  ? 'Send Message'
-                  : 'বার্তা পাঠান'}
-            </span>
-          </button>
-        </form>
       </div>
 
       {/* Video Guides & Tutorials (Managed from Admin Panel) */}
