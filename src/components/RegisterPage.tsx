@@ -33,11 +33,17 @@ import {
   submitAffiliateRequestToFirestore,
 } from '../services/firestoreSync';
 import { useLanguage } from '../i18n/LanguageContext';
+import {
+  buildShortReferralDisplay,
+  buildShortReferralUrl,
+  readReferralCodeFromLocation,
+} from '../utils/referralUrl';
 
 interface RegisterPageProps {
   siteName?: string;
   siteLogoUrl?: string;
   regBannerUrl?: string;
+  initialRefCode?: string;
   onRegisterSuccess: (user: UserProfile, password: string, bonusTx?: Transaction) => void;
   onBackHome: () => void;
   onGoLogin?: () => void;
@@ -52,6 +58,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
   siteName = '11xbdts',
   siteLogoUrl,
   regBannerUrl,
+  initialRefCode = '',
   onRegisterSuccess,
   onBackHome,
   onGoLogin,
@@ -67,9 +74,15 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [phone, setPhone] = useState('');
   const [referralCode, setReferralCode] = useState(() => {
-    if (typeof window === 'undefined') return '';
-    return new URLSearchParams(window.location.search).get('ref') || '';
+    if (initialRefCode) return initialRefCode.trim().toUpperCase();
+    return readReferralCodeFromLocation();
   });
+
+  useEffect(() => {
+    if (initialRefCode && initialRefCode.trim()) {
+      setReferralCode(initialRefCode.trim().toUpperCase());
+    }
+  }, [initialRefCode]);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [remoteTaken, setRemoteTaken] = useState(false);
@@ -451,10 +464,13 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     }
   };
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const activeReferralLink =
     statusCheckResult?.exists && statusCheckResult.active
-      ? `${origin}/register?ref=${encodeURIComponent(statusCheckResult.code)}`
+      ? buildShortReferralUrl(statusCheckResult.code)
+      : '';
+  const activeReferralDisplay =
+    statusCheckResult?.exists && statusCheckResult.active
+      ? buildShortReferralDisplay(statusCheckResult.code)
       : '';
 
   return (
@@ -873,7 +889,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-mono text-emerald-200 truncate">
-                          {activeReferralLink}
+                          {activeReferralDisplay}
                         </span>
                         <button
                           type="button"

@@ -488,28 +488,48 @@ export const CashierPage: React.FC<CashierPageProps> = ({
 
             {/* Inner Payment Info Box */}
             <div className="bg-[#0A0E17] border border-white/10 rounded-xl p-4 sm:p-5 space-y-4">
-              {/* Payment Method Select */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="deposit-top-method"
-                  className="text-xs font-semibold text-slate-300"
-                >
-                  {isEn ? 'Payment Method' : 'পেমেন্ট মেথড'}
-                </label>
-                <div className="relative">
-                  <select
-                    id="deposit-top-method"
-                    value={method}
-                    onChange={(e) => handleMethodChange(e.target.value as PaymentMethod)}
-                    className="w-full h-11 rounded-xl bg-[#121826] border border-white/15 pl-3.5 pr-10 text-sm font-bold text-white appearance-none focus:outline-none focus:border-amber-400 cursor-pointer"
-                  >
-                    {activeMethods.map((m) => (
-                      <option key={m.id} value={m.id} className="bg-[#121826] text-white">
-                        {isEn ? m.labelEn : m.id}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              {/* Payment Method Logo Picker */}
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-slate-300">
+                  {isEn ? 'Select Payment Method' : 'পেমেন্ট মেথড নির্বাচন করুন'}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
+                  {activeMethods.map((m) => {
+                    const isSelected = method === m.id;
+                    const brand =
+                      m.id === 'বিকাশ'
+                        ? 'bkash'
+                        : m.id === 'নগদ'
+                          ? 'nagad'
+                          : m.id === 'রকেট'
+                            ? 'rocket'
+                            : m.id === 'উপায়'
+                              ? 'upay'
+                              : null;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => handleMethodChange(m.id)}
+                        className={`p-2.5 rounded-xl border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-amber-400/12 border-amber-400 ring-2 ring-amber-400/35 text-white shadow-md'
+                            : 'bg-[#121826] border-white/10 hover:border-white/25 text-slate-300'
+                        }`}
+                      >
+                        {brand ? (
+                          <PaymentLogoBadge brand={brand} size="md" />
+                        ) : (
+                          <div className="h-10 w-10 rounded-xl bg-emerald-600 flex items-center justify-center shrink-0 shadow-sm">
+                            <Landmark className="w-5 h-5 text-white" />
+                          </div>
+                        )}
+                        <span className="text-xs font-black truncate max-w-full">
+                          {isEn ? m.labelEn : m.id}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

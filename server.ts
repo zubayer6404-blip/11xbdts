@@ -504,6 +504,10 @@ function safeNtfyServerUrl(raw?: string): string {
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
       host.startsWith('10.') ||
       host.startsWith('192.168.') ||
       host.startsWith('169.254.') ||
@@ -549,30 +553,51 @@ async function sendTelegramAlert(text: string): Promise<ChannelSendResult> {
   }
 }
 
+interface NtfyOverrideConfig {
+  topic?: string;
+  server?: string;
+  accessToken?: string;
+}
+
 async function sendNtfyAlert(
   title: string,
   text: string,
   priority: 'default' | 'high' | 'urgent' = 'high',
-  tags: string[] = ['bell']
+  tags: string[] = ['bell'],
+  override?: NtfyOverrideConfig
 ): Promise<ChannelSendResult> {
-  const topic = (process.env.NTFY_TOPIC || '').trim();
+  const topic = ((override?.topic ?? process.env.NTFY_TOPIC) || '').trim();
   if (!topic || !/^[a-zA-Z0-9_-]{3,128}$/.test(topic)) {
-    return { ok: false, skipped: true, error: 'NTFY_TOPIC সেট করা হয়নি' };
+    return { ok: false, skipped: true, error: 'গোপন ntfy টপিক নাম সেট করা হয়নি' };
   }
-  const baseUrl = safeNtfyServerUrl(process.env.NTFY_SERVER);
+  const baseUrl = safeNtfyServerUrl(override?.server ?? process.env.NTFY_SERVER);
+  const rawToken = ((override?.accessToken ?? process.env.NTFY_TOKEN) || '')
+    .replace(/[\r\n\x00-\x1F\x7F]+/g, '')
+    .trim()
+    .slice(0, 200);
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'text/plain; charset=utf-8',
+      Title: title.replace(/[^\x20-\x7E]/g, '').trim() || 'Admin Alert',
+      Priority: priority,
+      Tags: tags.join(','),
+    };
+    if (rawToken) {
+      headers.Authorization = `Bearer ${rawToken}`;
+    }
     const resp = await fetch(`${baseUrl}/${encodeURIComponent(topic)}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain; charset=utf-8',
-        Title: title.replace(/[^\x20-\x7E]/g, '').trim() || 'Admin Alert',
-        Priority: priority,
-        Tags: tags.join(','),
-      },
+      headers,
       body: text,
       signal: AbortSignal.timeout(8000),
     });
     if (!resp.ok) {
+      if (resp.status === 429) {
+        return {
+          ok: false,
+          error: 'ntfy 429 লিমিট — Access Token (tk_...) যোগ করুন।',
+        };
+      }
       return { ok: false, error: `ntfy error (${resp.status})` };
     }
     return { ok: true };
@@ -743,15 +768,41 @@ app.post('/api/notify/test', async (req: Request, res: Response) => {
     return;
   }
 
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const channel = safeClip(body.channel, 16).toLowerCase();
+  const ntfyBody = body.ntfy && typeof body.ntfy === 'object' ? body.ntfy : null;
+  const ntfyOverride: NtfyOverrideConfig | undefined =
+    ntfyBody && typeof ntfyBody.topic === 'string' && ntfyBody.topic.trim()
+      ? {
+          topic: safeClip(ntfyBody.topic, 128),
+          server: typeof ntfyBody.server === 'string' ? safeClip(ntfyBody.server, 200) : undefined,
+          accessToken:
+            typeof ntfyBody.accessToken === 'string'
+              ? safeClip(ntfyBody.accessToken, 200)
+              : undefined,
+        }
+      : undefined;
+
   const timeText = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
   const text = `✅ টেস্ট নোটিফিকেশন সফল!\nআপনার ওয়েবসাইটের ডিপোজিট, উইথড্র, রেজিস্ট্রেশন ও সাপোর্ট অ্যালার্ট এখন সক্রিয় আছে।\nসময়: ${timeText}`;
+
   const [telegram, ntfy] = await Promise.all([
-    sendTelegramAlert(text),
-    sendNtfyAlert('Admin Notification Test OK', text, 'high', ['white_check_mark', 'bell']),
+    channel === 'ntfy'
+      ? Promise.resolve({ ok: false, skipped: true } as ChannelSendResult)
+      : sendTelegramAlert(text),
+    channel === 'telegram'
+      ? Promise.resolve({ ok: false, skipped: true } as ChannelSendResult)
+      : sendNtfyAlert(
+          'Admin Notification Test OK',
+          text,
+          'high',
+          ['white_check_mark', 'bell'],
+          ntfyOverride
+        ),
   ]);
 
   res.json({
-    ok: telegram.ok || ntfy.ok,
+    ok: channel === 'ntfy' ? ntfy.ok : channel === 'telegram' ? telegram.ok : telegram.ok || ntfy.ok,
     telegram,
     ntfy,
   });

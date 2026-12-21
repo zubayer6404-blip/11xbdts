@@ -1,19 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Database,
-  Copy,
-  Check,
   Video,
   MessageCircle,
   Send,
   Bell,
   Wallet,
+  ArrowDownToLine,
   Building2,
   Image as ImageIcon,
   Upload,
   RotateCcw,
   Save,
-  ChevronDown,
   ShieldCheck,
   Sliders,
   KeyRound,
@@ -22,6 +19,10 @@ import {
   EyeOff,
   CheckCircle2,
   AlertCircle,
+  Globe,
+  Sparkles,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   StoredAdminPanelCredentials,
@@ -35,10 +36,12 @@ import { auth } from '../../firebase';
 import {
   getNotificationStatus,
   sendAdminTestAlert,
+  sendNtfyTestAlert,
+  generateSecretNtfyTopic,
+  isValidNtfyTopic,
   NotifyStatusResponse,
 } from '../../utils/notify';
 import { DEFAULT_TRUST_TICKER_BN } from '../LiveTicker';
-import firebaseConfig from '../../../firebase-applet-config.json';
 import {
   SiteSettings,
   AdminSecretSettings,
@@ -48,6 +51,7 @@ import {
 import { DEFAULT_SITE_LOGO_URL } from '../../utils/storage';
 import heroBannerImg from '../../assets/images/halal_play_hero_banner_1794072345567.jpg';
 import { buildWhatsAppHref, compressImageFile } from './adminTypes';
+import { PaymentLogoBadge } from '../PaymentLogos';
 
 interface AdminSettingsSectionProps {
   draftSettings: SiteSettings;
@@ -56,6 +60,7 @@ interface AdminSettingsSectionProps {
   setDraftSecrets: React.Dispatch<React.SetStateAction<AdminSecretSettings>>;
   saving: boolean;
   onSaveAll: (e: React.FormEvent) => Promise<void>;
+  onSaveNtfy: () => Promise<boolean>;
   onResetDefaults: () => void;
   onOpenTutorials: () => void;
   onStatusMsg: (msg: string) => void;
@@ -70,6 +75,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
   setDraftSecrets,
   saving,
   onSaveAll,
+  onSaveNtfy,
   onResetDefaults,
   onOpenTutorials,
   onStatusMsg,
@@ -132,10 +138,13 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
     }
   };
   const [selectedGateway, setSelectedGateway] = useState<PaymentMethod>('বিকাশ');
-  const [copiedDb, setCopiedDb] = useState(false);
-  const [showBotGuide, setShowBotGuide] = useState(false);
   const [testingTg, setTestingTg] = useState(false);
   const [testingDual, setTestingDual] = useState(false);
+  const [testingNtfy, setTestingNtfy] = useState(false);
+  const [savingNtfy, setSavingNtfy] = useState(false);
+  const [copiedNtfyTopic, setCopiedNtfyTopic] = useState(false);
+  const [showNtfyToken, setShowNtfyToken] = useState(false);
+  const [ntfyFeedback, setNtfyFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [notifyStatus, setNotifyStatus] = useState<NotifyStatusResponse>({
     telegramConfigured: false,
     ntfyConfigured: false,
@@ -151,6 +160,108 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
     };
   }, []);
 
+  const handleGenerateNtfyTopic = () => {
+    const nextTopic = generateSecretNtfyTopic();
+    setDraftSecrets((prev) => ({
+      ...prev,
+      notifyNtfyTopic: nextTopic,
+      notifyNtfyServer: prev.notifyNtfyServer?.trim() || 'https://ntfy.sh',
+    }));
+    setCopiedNtfyTopic(false);
+    setNtfyFeedback({
+      ok: true,
+      text: `নতুন গোপন টপিক তৈরি হয়েছে: ${nextTopic} — কার্যকর করতে “সেভ করুন” বাটনে চাপুন।`,
+    });
+  };
+
+  const handleCopyNtfyTopic = async () => {
+    const topic = (draftSecrets.notifyNtfyTopic || '').trim();
+    if (!topic) {
+      setNtfyFeedback({ ok: false, text: 'কপি করার আগে টপিক নাম লিখুন বা নতুন টপিক বানান।' });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(topic);
+      setCopiedNtfyTopic(true);
+      onStatusMsg(`ntfy টপিক কপি হয়েছে: ${topic}`);
+      setTimeout(() => setCopiedNtfyTopic(false), 2000);
+    } catch {
+      setNtfyFeedback({ ok: false, text: 'কপি করা যায়নি, অনুগ্রহ করে হাতে কপি করুন।' });
+    }
+  };
+
+  const handleTestNtfyOnly = async () => {
+    setTestingNtfy(true);
+    setNtfyFeedback(null);
+    try {
+      const topic = (draftSecrets.notifyNtfyTopic || '').trim();
+      const server = (draftSecrets.notifyNtfyServer || 'https://ntfy.sh').trim();
+      const accessToken = (draftSecrets.notifyNtfyAccessToken || '').trim();
+      if (!isValidNtfyTopic(topic)) {
+        playErrorSound();
+        const msg = 'বৈধ গোপন টপিক নাম দিন অথবা “নতুন গোপন টপিক বানান” চাপুন।';
+        setNtfyFeedback({ ok: false, text: msg });
+        onStatusMsg(msg);
+        return;
+      }
+      const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : undefined;
+      const res = await sendNtfyTestAlert({
+        idToken,
+        ntfy: { topic, server, accessToken },
+      });
+      if (res.ok) {
+        playSuccessSound();
+        const msg = `ntfy টেস্ট নোটিফিকেশন সফলভাবে “${topic}” চ্যানেলে পাঠানো হয়েছে!`;
+        setNtfyFeedback({ ok: true, text: msg });
+        onStatusMsg(msg);
+      } else {
+        playErrorSound();
+        const msg = res.error || 'ntfy টেস্ট নোটিফিকেশন পাঠানো যায়নি।';
+        setNtfyFeedback({ ok: false, text: msg });
+        onStatusMsg(msg);
+      }
+    } catch {
+      playErrorSound();
+      const msg = 'ntfy টেস্ট নোটিফিকেশন পাঠাতে সমস্যা হয়েছে।';
+      setNtfyFeedback({ ok: false, text: msg });
+      onStatusMsg(msg);
+    } finally {
+      setTestingNtfy(false);
+    }
+  };
+
+  const handleSaveNtfyOnly = async () => {
+    setNtfyFeedback(null);
+    const topic = (draftSecrets.notifyNtfyTopic || '').trim();
+    if (topic && !isValidNtfyTopic(topic)) {
+      playErrorSound();
+      const msg = 'টপিক নামে শুধু ইংরেজি অক্ষর, সংখ্যা, - বা _ ব্যবহার করুন (কমপক্ষে ৩ অক্ষর)।';
+      setNtfyFeedback({ ok: false, text: msg });
+      onStatusMsg(msg);
+      return;
+    }
+    const server = (draftSecrets.notifyNtfyServer || '').trim();
+    if (server && !/^https:\/\/.+/i.test(server)) {
+      playErrorSound();
+      const msg = 'সার্ভার URL অবশ্যই https:// দিয়ে শুরু হতে হবে (ডিফল্ট: https://ntfy.sh)।';
+      setNtfyFeedback({ ok: false, text: msg });
+      onStatusMsg(msg);
+      return;
+    }
+    setSavingNtfy(true);
+    try {
+      const ok = await onSaveNtfy();
+      if (ok) {
+        setNtfyFeedback({
+          ok: true,
+          text: 'ntfy গোপন পুশ চ্যানেলের সেটিংস সফলভাবে সেভ হয়েছে!',
+        });
+      }
+    } finally {
+      setSavingNtfy(false);
+    }
+  };
+
   const handleTestDualNotifications = async () => {
     setTestingDual(true);
     try {
@@ -160,7 +271,17 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
         return;
       }
       const idToken = await currentUser.getIdToken();
-      const res = await sendAdminTestAlert(idToken);
+      const ntfyTopic = (draftSecrets.notifyNtfyTopic || '').trim();
+      const res = await sendAdminTestAlert(
+        idToken,
+        ntfyTopic
+          ? {
+              topic: ntfyTopic,
+              server: draftSecrets.notifyNtfyServer || 'https://ntfy.sh',
+              accessToken: draftSecrets.notifyNtfyAccessToken || '',
+            }
+          : undefined
+      );
       const st = await getNotificationStatus();
       setNotifyStatus(st);
 
@@ -263,7 +384,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
       | 'bankEnabled'
       | 'upayEnabled';
     accent: string;
-    shortTag: string;
+    brand?: 'bkash' | 'nagad' | 'rocket' | 'upay';
   }[] = [
     {
       id: 'বিকাশ',
@@ -272,7 +393,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
       typeKey: 'bkashAccountType',
       enabledKey: 'bkashEnabled',
       accent: 'from-pink-600/30 to-rose-900/20 border-pink-500/45 text-pink-200',
-      shortTag: 'bK',
+      brand: 'bkash',
     },
     {
       id: 'নগদ',
@@ -281,7 +402,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
       typeKey: 'nagadAccountType',
       enabledKey: 'nagadEnabled',
       accent: 'from-orange-600/30 to-amber-900/20 border-orange-500/45 text-orange-200',
-      shortTag: 'Ng',
+      brand: 'nagad',
     },
     {
       id: 'রকেট',
@@ -290,7 +411,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
       typeKey: 'rocketAccountType',
       enabledKey: 'rocketEnabled',
       accent: 'from-fuchsia-600/30 to-purple-900/20 border-fuchsia-500/45 text-fuchsia-200',
-      shortTag: 'Rk',
+      brand: 'rocket',
     },
     {
       id: 'ব্যাংক',
@@ -299,7 +420,6 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
       typeKey: 'bankAccountType',
       enabledKey: 'bankEnabled',
       accent: 'from-emerald-600/30 to-teal-900/20 border-emerald-500/45 text-emerald-200',
-      shortTag: 'BK',
     },
     {
       id: 'উপায়',
@@ -308,13 +428,16 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
       typeKey: 'upayAccountType',
       enabledKey: 'upayEnabled',
       accent: 'from-sky-600/30 to-blue-900/20 border-sky-500/45 text-sky-200',
-      shortTag: 'Up',
+      brand: 'upay',
     },
   ];
 
   const activeGw = gateways.find((g) => g.id === selectedGateway) || gateways[0];
-  const domainHost =
-    typeof window !== 'undefined' ? window.location.hostname : '11xbdts.win';
+  const telegramHref = draftSettings.telegramSupport.trim().startsWith('http')
+    ? draftSettings.telegramSupport.trim()
+    : draftSettings.telegramSupport.trim()
+      ? `https://t.me/${draftSettings.telegramSupport.trim().replace(/^@/, '')}`
+      : '';
 
   return (
     <form onSubmit={onSaveAll} className="space-y-4">
@@ -323,7 +446,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
         <div>
           <h2 className="text-base sm:text-lg font-black text-white">সিস্টেম ও পেমেন্ট সেটিংস</h2>
           <p className="text-xs text-slate-400">
-            অ্যাডমিন WhatsApp নম্বর, ডিপোজিট পেমেন্ট নম্বর, ব্যানার ইমেজ ও নির্দেশিকা রিয়েল-টাইমে পরিচালনা করুন।
+            সাপোর্ট, অটো নোটিফিকেশন, ডিপোজিট ও উইথড্র সবকিছু এখান থেকে রিয়েল-টাইমে নিয়ন্ত্রণ করুন।
           </p>
         </div>
         <button
@@ -336,125 +459,67 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
         </button>
       </div>
 
-      {/* Central Database Status */}
-      <div className="bg-[#111622] border border-emerald-500/25 rounded-2xl p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-black text-white">
-            <Database className="w-4 h-4 text-emerald-400" />
-            <span>সেন্ট্রাল ডাটাবেস স্ট্যাটাস (সকল হোস্টিংয়ে স্থায়ী)</span>
-          </div>
-          <span className="px-2.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 text-[11px] font-bold">
-            স্থায়ীভাবে সংযুক্ত
-          </span>
-        </div>
-        <p className="text-xs text-slate-400">
-          আপনি যেকোনো ডোমেইন বা হোস্টিং থেকেই সাইট চালান না কেন—আপনার মূল ডাটাবেস ও সকল তথ্য সুরক্ষিত থাকবে।
-        </p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#0A0E17] border border-white/10 rounded-xl p-3 text-xs">
-          <div>
-            <div className="text-[10px] text-slate-400">বর্তমান ডোমেইন</div>
-            <div className="font-mono font-bold text-white truncate mt-0.5">{domainHost}</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400">FIREBASE প্রজেক্ট</div>
-            <div className="font-mono font-bold text-emerald-300 truncate mt-0.5">
-              {firebaseConfig.projectId}
-            </div>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[10px] text-slate-400">ডাটাবেস আইডি</div>
-              <div className="font-mono font-bold text-amber-300 truncate mt-0.5">
-                {firebaseConfig.firestoreDatabaseId}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(firebaseConfig.firestoreDatabaseId);
-                setCopiedDb(true);
-                setTimeout(() => setCopiedDb(false), 1500);
-              }}
-              className="p-1.5 rounded bg-white/8 hover:bg-white/15 text-slate-300 cursor-pointer shrink-0"
-              title="ডাটাবেস আইডি কপি"
-            >
-              {copiedDb ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Section 1: Notifications & External Links */}
+      {/* Section 1: Clean Support System */}
       <div className="bg-[#111622] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-4">
-        <h3 className="text-sm font-black text-amber-300 flex items-center gap-2">
-          <MessageCircle className="w-4 h-4" />
-          <span>১. নোটিফিকেশন ও এক্সটার্নাল লিংক</span>
-        </h3>
-
-        <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-white/10 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-xs font-bold text-slate-200">
-              গ্রাহক সহায়তা WhatsApp নম্বর (Customer Support Helpline)
-            </label>
-            {draftSettings.whatsappNumber.trim() && (
-              <a
-                href={buildWhatsAppHref(draftSettings.whatsappNumber)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/25 text-sky-300 text-[11px] font-bold"
-              >
-                টেস্ট সাপোর্ট চ্যাট খুলুন
-              </a>
-            )}
-          </div>
-          <input
-            type="text"
-            maxLength={64}
-            value={draftSettings.whatsappNumber}
-            onChange={(e) =>
-              setDraftSettings((prev) => ({ ...prev, whatsappNumber: e.target.value }))
-            }
-            placeholder="+880 1812-345678"
-            className="w-full h-10 rounded-lg bg-[#111622] border border-white/15 px-3 text-sm font-mono font-bold text-white focus:outline-none focus:border-amber-400"
-          />
+        <div>
+          <h3 className="text-sm font-black text-amber-300 flex items-center gap-2">
+            <MessageCircle className="w-4 h-4" />
+            <span>১. সাপোর্ট সিস্টেম</span>
+          </h3>
+          <p className="text-xs text-slate-400 mt-0.5">
+            সাপোর্ট পেজে শুধুমাত্র হোয়াটসঅ্যাপ ও টেলিগ্রাম সাপোর্ট বাটন দেখাবে। নিচে আপনার সঠিক নম্বর ও ইউজারনেম দিন।
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-white/10 space-y-1.5">
-            <label className="font-bold text-slate-300">অ্যাডমিন WhatsApp নম্বর (নোটিফিকেশন প্রাপ্তির জন্য)</label>
+          {/* WhatsApp Support */}
+          <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-emerald-500/20 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="font-black text-emerald-300 inline-flex items-center gap-1.5">
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>হোয়াটসঅ্যাপ সাপোর্ট</span>
+              </label>
+              {draftSettings.whatsappNumber.replace(/[^\d]/g, '') && (
+                <a
+                  href={buildWhatsAppHref(draftSettings.whatsappNumber)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 text-emerald-300 text-[10px] font-bold"
+                >
+                  টেস্ট চ্যাট
+                </a>
+              )}
+            </div>
             <input
               type="text"
-              maxLength={32}
-              value={draftSettings.notifyWhatsappNumber}
+              maxLength={64}
+              value={draftSettings.whatsappNumber}
               onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, notifyWhatsappNumber: e.target.value }))
+                setDraftSettings((prev) => ({ ...prev, whatsappNumber: e.target.value }))
               }
-              placeholder="+8801700000000"
+              placeholder="+880 1812-345678"
               className="w-full h-10 rounded-lg bg-[#111622] border border-white/15 px-3 font-mono font-bold text-white focus:outline-none focus:border-emerald-400"
             />
           </div>
 
-          <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-white/10 space-y-1.5">
-            <label className="font-bold text-slate-300">
-              আরো গেম / মেইন বেটিং সাইট লিংক (More Games Portal URL)
-            </label>
-            <input
-              type="text"
-              maxLength={160}
-              value={draftSettings.mainSiteUrl || ''}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, mainSiteUrl: e.target.value }))
-              }
-              placeholder="https://11xbdt.live/"
-              className="w-full h-10 rounded-lg bg-[#111622] border border-white/15 px-3 font-mono text-white focus:outline-none focus:border-amber-400"
-            />
-            <p className="text-[11px] text-slate-400">
-              হোমপেজের &quot;আরো গেম&quot; বাটনে চাপ দিলে আপনার হেডার ও নিচের মেনু বার ঠিক রেখে ভেতরে এই সাইটটি ওপেন হবে।
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-white/10 space-y-1.5">
-            <label className="font-bold text-slate-300">টেলিগ্রাম সাপোর্ট (ইউজারনেম / লিংক)</label>
+          {/* Telegram Support */}
+          <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-sky-500/20 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="font-black text-sky-300 inline-flex items-center gap-1.5">
+                <Send className="w-3.5 h-3.5" />
+                <span>টেলিগ্রাম সাপোর্ট</span>
+              </label>
+              {telegramHref && (
+                <a
+                  href={telegramHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/25 text-sky-300 text-[10px] font-bold"
+                >
+                  টেস্ট চ্যাট
+                </a>
+              )}
+            </div>
             <input
               type="text"
               maxLength={128}
@@ -463,203 +528,367 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                 setDraftSettings((prev) => ({ ...prev, telegramSupport: e.target.value }))
               }
               placeholder="@11xbdts_support"
-              className="w-full h-10 rounded-lg bg-[#111622] border border-white/15 px-3 font-mono text-white"
+              className="w-full h-10 rounded-lg bg-[#111622] border border-white/15 px-3 font-mono font-bold text-white focus:outline-none focus:border-sky-400"
             />
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-white/10 grid grid-cols-2 gap-2">
-            <div className="space-y-1.5">
-              <label className="font-bold text-slate-300">হটলাইন নম্বর</label>
-              <input
-                type="text"
-                maxLength={32}
-                value={draftSettings.supportPhone}
-                onChange={(e) =>
-                  setDraftSettings((prev) => ({ ...prev, supportPhone: e.target.value }))
-                }
-                className="w-full h-10 rounded-lg bg-[#111622] border border-white/15 px-2.5 font-mono text-white"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="font-bold text-slate-300">সাপোর্ট সময়</label>
-              <input
-                type="text"
-                maxLength={64}
-                value={draftSettings.supportHours}
-                onChange={(e) =>
-                  setDraftSettings((prev) => ({ ...prev, supportHours: e.target.value }))
-                }
-                className="w-full h-10 rounded-lg bg-[#111622] border border-white/15 px-2.5 text-white"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Editable Header Trust News Ticker */}
-        <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-emerald-500/25 space-y-2.5 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="font-black text-emerald-300 flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>হেডার বিশ্বাসযোগ্য নিউজ টিকার (Scrolling Trust Bar)</span>
-            </label>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  setDraftSettings((prev) => ({
-                    ...prev,
-                    announcementText: DEFAULT_TRUST_TICKER_BN,
-                  }))
-                }
-                className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-amber-300 font-bold text-[11px] cursor-pointer"
-              >
-                ডিফল্ট লেখা বসান
-              </button>
-              <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draftSettings.newsEnabled}
-                  onChange={(e) =>
-                    setDraftSettings((prev) => ({ ...prev, newsEnabled: e.target.checked }))
-                  }
-                  className="accent-emerald-500 w-4 h-4 cursor-pointer"
-                />
-                <span className={draftSettings.newsEnabled ? 'text-emerald-400' : 'text-rose-400'}>
-                  {draftSettings.newsEnabled ? 'চালু' : 'বন্ধ'}
-                </span>
-              </label>
-            </div>
-          </div>
-
-          <textarea
-            rows={2}
-            maxLength={300}
-            value={draftSettings.announcementText}
-            onChange={(e) =>
-              setDraftSettings((prev) => ({ ...prev, announcementText: e.target.value }))
-            }
-            placeholder={DEFAULT_TRUST_TICKER_BN}
-            className="w-full rounded-lg bg-[#111622] border border-white/15 p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-            <span>
-              টিপস: একাধিক বিশ্বাসযোগ্য বার্তা আলাদাভাবে চালাতে মাঝখানে <code className="text-amber-300 font-mono">|</code> ব্যবহার করুন। খালি রাখলে ডিফল্ট বার্তা চলবে।
-            </span>
-            <span className="font-mono tabular-nums">
-              {draftSettings.announcementText.length}/300
-            </span>
           </div>
         </div>
       </div>
 
-      {/* Section 2: Telegram & ntfy Automatic Mobile Notifications */}
+      {/* Section 2: Auto Notifications (Separate Telegram & ntfy Sections) */}
       <div className="bg-[#111622] border border-sky-500/25 rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
           <h3 className="text-sm font-black text-sky-300 flex items-center gap-2">
             <Bell className="w-4 h-4" />
-            <span>২. অটো মোবাইল নোটিফিকেশন (Telegram + ntfy)</span>
+            <span>২. অটো মোবাইল নোটিফিকেশন</span>
           </h3>
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-            <span
-              className={`px-2 py-0.5 rounded-md border ${
-                notifyStatus.telegramConfigured
-                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
-                  : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
-              }`}
-            >
-              Telegram: {notifyStatus.telegramConfigured ? 'সংযুক্ত' : 'সেট করা হয়নি'}
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded-md border ${
-                notifyStatus.ntfyConfigured
-                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
-                  : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
-              }`}
-            >
-              ntfy: {notifyStatus.ntfyConfigured ? 'সংযুক্ত' : 'সেট করা হয়নি'}
-            </span>
+          <p className="text-xs text-slate-400 mt-0.5">
+            ডিপোজিট, উইথড্র বা নতুন রেজিস্ট্রেশন হলেই সাথে সাথে আপনার মোবাইলে স্বয়ংক্রিয় বার্তা যাবে।
+          </p>
+        </div>
+
+        {/* Which Events Trigger Alerts */}
+        <div className="space-y-2">
+          <div className="text-[11px] font-bold text-slate-300">কোন কোন ঘটনায় নোটিফিকেশন যাবে:</div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <label className="p-2.5 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
+              <span className="text-slate-200">ডিপোজিট</span>
+              <input
+                type="checkbox"
+                checked={draftSettings.notifyOnDeposit}
+                onChange={(e) =>
+                  setDraftSettings((prev) => ({ ...prev, notifyOnDeposit: e.target.checked }))
+                }
+                className="accent-amber-500 w-4 h-4 cursor-pointer"
+              />
+            </label>
+            <label className="p-2.5 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
+              <span className="text-slate-200">উইথড্র</span>
+              <input
+                type="checkbox"
+                checked={draftSettings.notifyOnWithdraw}
+                onChange={(e) =>
+                  setDraftSettings((prev) => ({ ...prev, notifyOnWithdraw: e.target.checked }))
+                }
+                className="accent-amber-500 w-4 h-4 cursor-pointer"
+              />
+            </label>
+            <label className="p-2.5 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
+              <span className="text-slate-200">রেজিস্ট্রেশন</span>
+              <input
+                type="checkbox"
+                checked={draftSettings.notifyOnRegister !== false}
+                onChange={(e) =>
+                  setDraftSettings((prev) => ({ ...prev, notifyOnRegister: e.target.checked }))
+                }
+                className="accent-amber-500 w-4 h-4 cursor-pointer"
+              />
+            </label>
+            <label className="p-2.5 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
+              <span className="text-slate-200">সাপোর্ট</span>
+              <input
+                type="checkbox"
+                checked={draftSettings.notifyOnSupport}
+                onChange={(e) =>
+                  setDraftSettings((prev) => ({ ...prev, notifyOnSupport: e.target.checked }))
+                }
+                className="accent-amber-500 w-4 h-4 cursor-pointer"
+              />
+            </label>
           </div>
         </div>
 
-        <p className="text-xs text-slate-400 leading-relaxed">
-          ডিপোজিট, উইথড্র, নতুন রেজিস্ট্রেশন বা সাপোর্ট মেসেজ আসলেই সার্ভার থেকে অটোমেটিক আপনার মোবাইলে <strong className="text-sky-300">Telegram</strong> ও <strong className="text-emerald-300">ntfy</strong>—দুই মাধ্যমেই সাথে সাথে নোটিফিকেশন যাবে। নিরাপত্তা বজায় রাখতে টোকেন ও ntfy টপিক <strong className="text-amber-300">Settings → Secrets</strong> এ সেট করতে হয় (সাধারণ ইউজার দেখতে পারে না)।
-        </p>
+        {/* Separate Section A: Telegram */}
+        <div className="p-4 rounded-xl bg-[#0A0E17] border border-sky-500/30 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-300 flex items-center justify-center shrink-0">
+                <Send className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-sm font-black text-sky-200">Telegram নোটিফিকেশন</div>
+                <span
+                  className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded border mt-0.5 ${
+                    notifyStatus.telegramConfigured
+                      ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                      : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
+                  }`}
+                >
+                  {notifyStatus.telegramConfigured ? 'সার্ভারে সংযুক্ত' : 'সেট করা হয়নি'}
+                </span>
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#111622] border border-sky-500/25 font-bold cursor-pointer">
+              <span className={draftSettings.notifyTelegramEnabled ? 'text-sky-300' : 'text-slate-400'}>
+                {draftSettings.notifyTelegramEnabled ? 'চালু' : 'বন্ধ'}
+              </span>
+              <input
+                type="checkbox"
+                checked={draftSettings.notifyTelegramEnabled}
+                onChange={(e) =>
+                  setDraftSettings((prev) => ({ ...prev, notifyTelegramEnabled: e.target.checked }))
+                }
+                className="accent-sky-500 w-4 h-4 cursor-pointer"
+              />
+            </label>
+          </div>
 
-        {/* Channel ON/OFF Switches */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-          <label className="p-3 rounded-xl bg-[#0A0E17] border border-sky-500/20 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-sky-200">Telegram অটো অ্যালার্ট</span>
-            <input
-              type="checkbox"
-              checked={draftSettings.notifyTelegramEnabled}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, notifyTelegramEnabled: e.target.checked }))
-              }
-              className="accent-sky-500 w-4 h-4 cursor-pointer"
-            />
-          </label>
-          <label className="p-3 rounded-xl bg-[#0A0E17] border border-emerald-500/20 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-emerald-200">ntfy মোবাইল পুশ অ্যালার্ট</span>
+          {/* Telegram Step-by-step Setup Guide */}
+          <div className="p-3 rounded-lg bg-[#111622] border border-white/10 space-y-1.5 text-slate-300 leading-relaxed">
+            <div className="font-black text-sky-300">Telegram যুক্ত করার বিস্তারিত নিয়ম:</div>
+            <div>১. Telegram অ্যাপে <code className="text-amber-300 font-mono">@BotFather</code> সার্চ করে <strong>Start</strong> দিন এবং <code className="text-amber-300 font-mono">/newbot</code> লিখে নতুন বট তৈরি করুন। শেষে পাওয়া <strong>Bot Token</strong> কপি করুন।</div>
+            <div>২. আপনার তৈরি করা নতুন বটের চ্যাটে ঢুকে অবশ্যই একবার <strong>Start</strong> বাটনে চাপুন।</div>
+            <div>৩. Telegram-এ <code className="text-amber-300 font-mono">@userinfobot</code> সার্চ করে <strong>Start</strong> চাপলে আপনার সংখ্যার <strong>Chat ID</strong> দেখাবে—সেটি কপি করুন।</div>
+            <div>
+              ৪. AI Studio → <strong>Settings → Secrets</strong>-এ গিয়ে নিচের ২টি নামে মানগুলো সেভ করুন:
+              <div className="flex flex-wrap gap-2 pt-1 font-mono text-[11px]">
+                <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-sky-200">
+                  TELEGRAM_BOT_TOKEN
+                </span>
+                <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-sky-200">
+                  TELEGRAM_CHAT_ID
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Optional Direct Telegram Quick Check */}
+          <details className="text-xs">
+            <summary className="cursor-pointer text-sky-300/90 hover:text-sky-200 font-bold select-none">
+              সরাসরি Telegram বট টেস্ট করুন (ঐচ্ছিক)
+            </summary>
+            <div className="mt-2.5 space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="password"
+                  maxLength={128}
+                  value={draftSecrets.notifyTelegramBotToken}
+                  onChange={(e) =>
+                    setDraftSecrets((prev) => ({ ...prev, notifyTelegramBotToken: e.target.value }))
+                  }
+                  placeholder="Telegram Bot Token"
+                  className="w-full h-9 rounded-lg bg-[#111622] border border-white/15 px-3 font-mono text-white text-xs"
+                />
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={draftSecrets.notifyTelegramChatId}
+                  onChange={(e) =>
+                    setDraftSecrets((prev) => ({ ...prev, notifyTelegramChatId: e.target.value }))
+                  }
+                  placeholder="Telegram Chat ID"
+                  className="w-full h-9 rounded-lg bg-[#111622] border border-white/15 px-3 font-mono text-white text-xs"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={testingTg}
+                onClick={handleTestTelegramBot}
+                className="px-3.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-3 h-3" />
+                <span>{testingTg ? 'পাঠানো হচ্ছে...' : 'শুধু Telegram চেক করুন'}</span>
+              </button>
+            </div>
+          </details>
+        </div>
+
+        {/* Separate Section B: Secret Live Push Channel (ntfy) */}
+        <div className="p-4 sm:p-5 rounded-2xl bg-[#0D131D] border border-emerald-500/30 space-y-4 text-xs shadow-lg">
+          {/* Card Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-400 flex items-center justify-center shrink-0">
+                <Bell className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-sm sm:text-base font-black text-white leading-tight">
+                  গোপন লাইভ পুশ চ্যানেল (ntfy)
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  শুধুমাত্র আপনার গোপন অ্যাক্সেসের জন্য
+                </div>
+              </div>
+            </div>
+            <span
+              className={`inline-block text-[10px] font-bold px-2.5 py-1 rounded-lg border ${
+                notifyStatus.ntfyConfigured || isValidNtfyTopic(draftSecrets.notifyNtfyTopic)
+                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                  : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
+              }`}
+            >
+              {notifyStatus.ntfyConfigured
+                ? 'সার্ভারে সংযুক্ত'
+                : isValidNtfyTopic(draftSecrets.notifyNtfyTopic)
+                  ? 'টপিক যুক্ত আছে'
+                  : 'সেট করা হয়নি'}
+            </span>
+          </div>
+
+          {/* Enable / Disable Row */}
+          <label className="w-full px-4 py-3 rounded-xl bg-[#090D15] border border-white/10 flex items-center justify-between gap-3 cursor-pointer">
+            <span className="text-xs sm:text-sm font-black text-white flex items-center gap-2">
+              <span>ntfy লাইভ পুশ নোটিফিকেশন</span>
+              <span
+                className={`inline-block w-2.5 h-2.5 rounded-full ${
+                  draftSettings.notifyNtfyEnabled !== false ? 'bg-emerald-400' : 'bg-slate-600'
+                }`}
+              />
+              <span
+                className={
+                  draftSettings.notifyNtfyEnabled !== false ? 'text-white' : 'text-slate-400'
+                }
+              >
+                {draftSettings.notifyNtfyEnabled !== false ? 'চালু' : 'বন্ধ'}
+              </span>
+            </span>
             <input
               type="checkbox"
               checked={draftSettings.notifyNtfyEnabled !== false}
               onChange={(e) =>
                 setDraftSettings((prev) => ({ ...prev, notifyNtfyEnabled: e.target.checked }))
               }
-              className="accent-emerald-500 w-4 h-4 cursor-pointer"
+              className="accent-sky-500 w-5 h-5 rounded cursor-pointer"
             />
           </label>
+
+          {/* Secret Topic Name */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="font-black text-emerald-400 text-xs">
+                গোপন টপিক নাম (ntfy Topic)
+              </label>
+              <button
+                type="button"
+                onClick={handleGenerateNtfyTopic}
+                className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 font-black text-xs cursor-pointer transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>নতুন গোপন টপিক বানান</span>
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                maxLength={128}
+                value={draftSecrets.notifyNtfyTopic || ''}
+                onChange={(e) => {
+                  setDraftSecrets((prev) => ({ ...prev, notifyNtfyTopic: e.target.value }));
+                  if (ntfyFeedback) setNtfyFeedback(null);
+                }}
+                placeholder="xbdt-live-xxxxxxxx"
+                className="flex-1 h-12 rounded-xl bg-[#090D15] border border-emerald-500/40 focus:border-emerald-400 px-4 font-mono text-sm font-bold text-white placeholder-slate-500 outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleCopyNtfyTopic}
+                aria-label="টপিক নাম কপি করুন"
+                title="টপিক নাম কপি করুন"
+                className="w-12 h-12 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                {copiedNtfyTopic ? (
+                  <Check className="w-5 h-5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-5 h-5" />
+                )}
+              </button>
+            </div>
+            <p className="text-[11px] sm:text-xs text-slate-400 leading-relaxed">
+              আপনি ও আপনার টিমের ২–৩ জন সবার ফোনে <strong className="text-slate-200">ntfy</strong> অ্যাপ ইনস্টল করে ঠিক এই একই টপিক নামটি Subscribe করলেই সবার ফোনে একসাথে কপি বাটনসহ নোটিফিকেশন যাবে।
+            </p>
+          </div>
+
+          {/* Server URL */}
+          <div className="space-y-1.5">
+            <label className="font-bold text-slate-300 text-xs">
+              সার্ভার URL (ডিফল্ট: https://ntfy.sh)
+            </label>
+            <input
+              type="text"
+              maxLength={200}
+              value={draftSecrets.notifyNtfyServer ?? 'https://ntfy.sh'}
+              onChange={(e) => {
+                setDraftSecrets((prev) => ({ ...prev, notifyNtfyServer: e.target.value }));
+                if (ntfyFeedback) setNtfyFeedback(null);
+              }}
+              placeholder="https://ntfy.sh"
+              className="w-full h-11 rounded-xl bg-[#090D15] border border-white/15 focus:border-emerald-400 px-4 font-mono text-sm text-white placeholder-slate-500 outline-none"
+            />
+          </div>
+
+          {/* Optional Access Token */}
+          <div className="space-y-1.5">
+            <label className="font-bold text-slate-300 text-xs">
+              Access Token (ঐচ্ছিক - Cloudflare 429 লিমিট এড়াতে)
+            </label>
+            <div className="relative">
+              <input
+                type={showNtfyToken ? 'text' : 'password'}
+                maxLength={200}
+                value={draftSecrets.notifyNtfyAccessToken || ''}
+                onChange={(e) => {
+                  setDraftSecrets((prev) => ({ ...prev, notifyNtfyAccessToken: e.target.value }));
+                  if (ntfyFeedback) setNtfyFeedback(null);
+                }}
+                placeholder="tk_..."
+                autoComplete="off"
+                className="w-full h-11 rounded-xl bg-[#090D15] border border-white/15 focus:border-emerald-400 pl-4 pr-11 font-mono text-sm text-white placeholder-slate-500 outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNtfyToken((v) => !v)}
+                aria-label="টোকেন দেখুন"
+                className="p-1.5 text-slate-400 hover:text-white absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+              >
+                {showNtfyToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              ফ্রি ntfy.sh অ্যাকাউন্ট খুলে Account → Access tokens থেকে <code className="font-mono text-slate-200">tk_...</code> টোকেন এনে বসালে Cloudflare IP-এর ৪২৯ লিমিটে মেসেজ আর কখনো আটকাবে না।
+            </p>
+          </div>
+
+          {/* Inline Feedback */}
+          {ntfyFeedback && (
+            <div
+              className={`p-3 rounded-xl border text-xs font-bold flex items-start gap-2 ${
+                ntfyFeedback.ok
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+              }`}
+            >
+              {ntfyFeedback.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+              )}
+              <span>{ntfyFeedback.text}</span>
+            </div>
+          )}
+
+          {/* Action Buttons matching reference */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <button
+              type="button"
+              disabled={testingNtfy}
+              onClick={handleTestNtfyOnly}
+              className="h-12 rounded-xl bg-emerald-950/50 hover:bg-emerald-900/50 disabled:opacity-60 border border-emerald-500/40 text-emerald-300 font-black text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <Send className="w-4 h-4" />
+              <span>{testingNtfy ? 'পাঠানো হচ্ছে...' : 'টেস্ট পাঠান'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={savingNtfy}
+              onClick={handleSaveNtfyOnly}
+              className="h-12 rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#EAB308] hover:brightness-110 disabled:opacity-60 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-all shadow-lg shadow-amber-500/20"
+            >
+              <Save className="w-4 h-4" />
+              <span>{savingNtfy ? 'সেভ হচ্ছে...' : 'সেভ করুন'}</span>
+            </button>
+          </div>
         </div>
 
-        {/* Event Toggles */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-          <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">ডিপোজিট</span>
-            <input
-              type="checkbox"
-              checked={draftSettings.notifyOnDeposit}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, notifyOnDeposit: e.target.checked }))
-              }
-              className="accent-amber-500 w-4 h-4 cursor-pointer"
-            />
-          </label>
-          <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">উইথড্র</span>
-            <input
-              type="checkbox"
-              checked={draftSettings.notifyOnWithdraw}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, notifyOnWithdraw: e.target.checked }))
-              }
-              className="accent-amber-500 w-4 h-4 cursor-pointer"
-            />
-          </label>
-          <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">রেজিস্ট্রেশন</span>
-            <input
-              type="checkbox"
-              checked={draftSettings.notifyOnRegister !== false}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, notifyOnRegister: e.target.checked }))
-              }
-              className="accent-amber-500 w-4 h-4 cursor-pointer"
-            />
-          </label>
-          <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">সাপোর্ট</span>
-            <input
-              type="checkbox"
-              checked={draftSettings.notifyOnSupport}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, notifyOnSupport: e.target.checked }))
-              }
-              className="accent-amber-500 w-4 h-4 cursor-pointer"
-            />
-          </label>
-        </div>
-
-        {/* Actions */}
+        {/* Dual Test Action */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <button
             type="button"
@@ -674,98 +903,37 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                 : 'টেস্ট নোটিফিকেশন পাঠান (Telegram + ntfy)'}
             </span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setShowBotGuide((v) => !v)}
-            className="text-xs font-bold text-amber-300 inline-flex items-center gap-1 cursor-pointer"
-          >
-            <span>Telegram ও ntfy যুক্ত করার নিয়ম</span>
-            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showBotGuide ? 'rotate-180' : ''}`} />
-          </button>
+          <span className="text-[11px] text-slate-400">
+            Secrets সেভ করার পর এই বাটনে চাপলেই মোবাইলে টেস্ট মেসেজ যাবে।
+          </span>
         </div>
-
-        {showBotGuide && (
-          <div className="p-4 rounded-xl bg-[#0A0E17] border border-amber-500/25 text-xs text-slate-300 space-y-3 leading-relaxed">
-            <div className="space-y-1">
-              <div className="font-black text-sky-300">ধাপ ১: টেলিগ্রাম বট তৈরি ও যুক্ত করা</div>
-              <div>১. Telegram অ্যাপে <code className="text-amber-300">@BotFather</code> সার্চ করে <code className="text-amber-300">/newbot</code> লিখুন এবং বটের নাম দিন। শেষে যে <strong>Bot Token</strong> পাবেন সেটি কপি করুন।</div>
-              <div>২. আপনার তৈরি করা নতুন বটের চ্যাটে গিয়ে একবার <strong>Start</strong> চাপুন।</div>
-              <div>৩. Telegram-এ <code className="text-amber-300">@userinfobot</code> সার্চ করে <strong>Start</strong> চাপলে আপনার <strong>Chat ID</strong> (সংখ্যা) পাবেন।</div>
-            </div>
-
-            <div className="space-y-1 pt-2 border-t border-white/10">
-              <div className="font-black text-emerald-300">ধাপ ২: মোবাইলে ntfy যুক্ত করা (সবচেয়ে দ্রুত অ্যালার্ট)</div>
-              <div>১. Play Store / App Store থেকে <strong>ntfy</strong> অ্যাপ ইনস্টল করুন।</div>
-              <div>২. অ্যাপ খুলে <strong>+</strong> বাটনে চাপুন এবং নিজের একটি গোপন ইউনিক নাম লিখুন (যেমন: <code className="text-amber-300">myplay_alert_83921</code>) — ইংরেজি অক্ষর, সংখ্যা ও <code className="text-amber-300">_</code>/<code className="text-amber-300">-</code> ব্যবহার করুন।</div>
-              <div>৩. <strong>Subscribe</strong> চাপুন এবং মোবাইলের Notification Permission অন রাখুন।</div>
-            </div>
-
-            <div className="space-y-1 pt-2 border-t border-white/10">
-              <div className="font-black text-amber-300">ধাপ ৩: AI Studio Settings → Secrets-এ ৩টি তথ্য বসান</div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 font-mono text-[11px]">
-                <div className="p-2 rounded-lg bg-[#111622] border border-white/10 text-sky-200">TELEGRAM_BOT_TOKEN</div>
-                <div className="p-2 rounded-lg bg-[#111622] border border-white/10 text-sky-200">TELEGRAM_CHAT_ID</div>
-                <div className="p-2 rounded-lg bg-[#111622] border border-white/10 text-emerald-200">NTFY_TOPIC</div>
-              </div>
-              <div className="text-[11px] text-slate-400 pt-1">
-                তিনটি নাম সঠিকভাবে বসিয়ে সেভ করার পর উপরের <strong>“টেস্ট নোটিফিকেশন পাঠান (Telegram + ntfy)”</strong> বাটনে চাপলেই আপনার মোবাইলে দুই মাধ্যমেই টেস্ট মেসেজ যাবে!
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Optional direct-browser Telegram quick test (saved in adminSecrets) */}
-        <details className="pt-1 text-xs">
-          <summary className="cursor-pointer text-slate-400 hover:text-slate-200 font-bold select-none">
-            অ্যাডমিন প্যানেল থেকে সরাসরি Telegram টেস্ট (ঐচ্ছিক)
-          </summary>
-          <div className="mt-3 space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="password"
-                maxLength={128}
-                value={draftSecrets.notifyTelegramBotToken}
-                onChange={(e) =>
-                  setDraftSecrets((prev) => ({ ...prev, notifyTelegramBotToken: e.target.value }))
-                }
-                placeholder="Telegram Bot Token"
-                className="w-full h-9 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white text-xs"
-              />
-              <input
-                type="text"
-                maxLength={64}
-                value={draftSecrets.notifyTelegramChatId}
-                onChange={(e) =>
-                  setDraftSecrets((prev) => ({ ...prev, notifyTelegramChatId: e.target.value }))
-                }
-                placeholder="Telegram Chat ID"
-                className="w-full h-9 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white text-xs"
-              />
-            </div>
-            <button
-              type="button"
-              disabled={testingTg}
-              onClick={handleTestTelegramBot}
-              className="px-3.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Send className="w-3 h-3" />
-              <span>{testingTg ? 'পাঠানো হচ্ছে...' : 'শুধু Telegram চেক করুন'}</span>
-            </button>
-          </div>
-        </details>
       </div>
 
-      {/* Section 3: 5-Gateway Deposit Payment Methods & Numbers */}
-      <div className="bg-[#111622] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="space-y-1">
-          <h3 className="text-sm font-black text-amber-300 flex items-center gap-2">
-            <Wallet className="w-4 h-4" />
-            <span>৩. ডিপোজিট পেমেন্ট মেথড ও আলাদা আলাদা নম্বর সেটিংস</span>
-          </h3>
-          <p className="text-xs text-slate-400">
-            বিকাশ, নগদ, রকেট, ব্যাংক ও উপায়-এর জন্য আলাদা নম্বর ও অ্যাকাউন্ট টাইপ কনফিগার করুন।
-          </p>
+      {/* Section 3: Dedicated Deposit Section */}
+      <div className="bg-[#111622] border border-emerald-500/25 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-black text-emerald-300 flex items-center gap-2">
+              <Wallet className="w-4 h-4" />
+              <span>৩. ডিপোজিট সেকশন</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              পেমেন্ট নম্বর, সীমা, ব্যানার এবং ডিপোজিটের গুরুত্বপূর্ণ নোট এখান থেকে সেট করুন।
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0A0E17] border border-emerald-500/25 text-xs font-bold cursor-pointer">
+            <span className={draftSettings.depositsEnabled ? 'text-emerald-400' : 'text-rose-400'}>
+              {draftSettings.depositsEnabled ? 'ডিপোজিট চালু' : 'ডিপোজিট বন্ধ'}
+            </span>
+            <input
+              type="checkbox"
+              checked={draftSettings.depositsEnabled}
+              onChange={(e) =>
+                setDraftSettings((prev) => ({ ...prev, depositsEnabled: e.target.checked }))
+              }
+              className="accent-emerald-500 w-4 h-4 cursor-pointer"
+            />
+          </label>
         </div>
 
         {/* 5 Selectable Gateway Tiles */}
@@ -790,8 +958,14 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                     isEnabled ? 'bg-emerald-400' : 'bg-slate-600'
                   }`}
                 />
-                <div className="w-8 h-8 rounded-lg bg-white/10 mx-auto flex items-center justify-center font-black text-xs">
-                  {gw.id === 'ব্যাংক' ? <Building2 className="w-4 h-4" /> : gw.shortTag}
+                <div className="h-9 flex items-center justify-center mx-auto">
+                  {gw.brand ? (
+                    <PaymentLogoBadge brand={gw.brand} size="sm" />
+                  ) : (
+                    <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center shadow-sm border border-white/15">
+                      <Building2 className="w-4 h-4 text-white" />
+                    </div>
+                  )}
                 </div>
                 <div className="text-xs font-black truncate">{gw.title}</div>
                 <div className="text-[10px] font-mono bg-black/30 rounded px-1.5 py-0.5 truncate">
@@ -805,10 +979,19 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
         {/* Active Gateway Editor */}
         <div className="p-4 rounded-xl bg-[#0A0E17] border border-white/10 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-sm font-black text-white">{activeGw.title} ডিপোজিট নম্বর</div>
-              <div className="text-[11px] text-slate-400">
-                ইউজার {activeGw.title} সিলেক্ট করলে এই নম্বর ও টাইপ দেখতে পাবে
+            <div className="flex items-center gap-2.5">
+              {activeGw.brand ? (
+                <PaymentLogoBadge brand={activeGw.brand} size="sm" />
+              ) : (
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center shrink-0 shadow-sm border border-white/15">
+                  <Building2 className="w-4 h-4 text-white" />
+                </div>
+              )}
+              <div>
+                <div className="text-sm font-black text-white">{activeGw.title} নম্বর</div>
+                <div className="text-[11px] text-slate-400">
+                  ইউজার {activeGw.title} সিলেক্ট করলে এই নম্বর ও টাইপ দেখতে পাবে
+                </div>
               </div>
             </div>
             <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
@@ -851,7 +1034,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
               />
             </div>
             <div className="space-y-1.5">
-              <label className="font-bold text-slate-300">অ্যাকাউন্ট টাইপ (Account Type)</label>
+              <label className="font-bold text-slate-300">অ্যাকাউন্ট টাইপ</label>
               <select
                 value={String(draftSettings[activeGw.typeKey] || 'Personal')}
                 onChange={(e) =>
@@ -870,27 +1053,8 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
           </div>
         </div>
 
-        {/* All Gateways Quick Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-          {gateways.map((gw) => (
-            <button
-              key={gw.id}
-              type="button"
-              onClick={() => setSelectedGateway(gw.id)}
-              className="p-2.5 rounded-xl bg-[#0A0E17] border border-white/10 hover:border-amber-400/40 text-left cursor-pointer"
-            >
-              <div className="text-[11px] font-bold text-slate-300 truncate">
-                {gw.id} ({String(draftSettings[gw.typeKey] || 'Personal')})
-              </div>
-              <div className="text-xs font-mono font-black text-amber-300 truncate mt-0.5">
-                {String(draftSettings[gw.numberKey] || 'নম্বর নেই')}
-              </div>
-            </button>
-          ))}
-        </div>
-
-        {/* Default Gateway & Limits */}
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs pt-1">
+        {/* Default Gateway & Deposit Limits */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="space-y-1.5">
             <label className="font-bold text-slate-300">ডিফল্ট গেটওয়ে</label>
             <select
@@ -934,45 +1098,263 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
               className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-bold text-white tabular-nums"
             />
           </div>
-          <div className="space-y-1.5">
-            <label className="font-bold text-slate-300">সর্বনিম্ন উইথড্র (৳)</label>
-            <input
-              type="number"
-              min={1}
-              value={draftSettings.minWithdraw}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, minWithdraw: Number(e.target.value) }))
+        </div>
+
+        {/* Important Deposit Note */}
+        <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-amber-500/30 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="font-black text-amber-300">
+              ডিপোজিট গুরুত্বপূর্ণ নোট (Deposit Important Note)
+            </label>
+            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              {(draftSettings.depositNotice || '').length}/600
+            </span>
+          </div>
+          <textarea
+            rows={3}
+            maxLength={600}
+            value={draftSettings.depositNotice || ''}
+            onChange={(e) =>
+              setDraftSettings((prev) => ({ ...prev, depositNotice: e.target.value }))
+            }
+            placeholder="যেমন: টাকা পাঠানোর আগে নম্বর ভালো করে যাচাই করুন। ক্যাশ আউট ছাড়া সেন্ড মানি করবেন না।"
+            className="w-full rounded-lg bg-[#111622] border border-white/15 p-3 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+          />
+          <p className="text-[11px] text-slate-400">
+            এই নোটটি সরাসরি ইউজারের ডিপোজিট পেজে স্পষ্টভাবে দেখানো হবে।
+          </p>
+        </div>
+
+        {/* Deposit Title & Banner */}
+        <div className="pt-3 border-t border-white/10 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-slate-300">ডিপোজিট শিরোনাম ও ব্যানার (ঐচ্ছিক)</span>
+            <button
+              type="button"
+              onClick={() =>
+                setDraftSettings((prev) => ({
+                  ...prev,
+                  depositBannerUrl: '',
+                  depositTitle: 'টাকা জমা দিন (ডিপোজিট)',
+                  depositNotice:
+                    'টাকা পাঠানোর আগে পেমেন্ট নাম্বারটি সতর্কতার সাথে যাচাই করুন। পেমেন্ট সম্পন্ন হবার পর, যাচাইকরণের জন্য নিচে আপনার লেনদেনের তথ্য জমা দিন।',
+                }))
               }
-              className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-bold text-white tabular-nums"
+              className="px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 font-bold text-[11px] cursor-pointer"
+            >
+              ডিফল্টে ফিরুন
+            </button>
+          </div>
+          <input
+            type="text"
+            maxLength={120}
+            value={draftSettings.depositTitle || ''}
+            onChange={(e) =>
+              setDraftSettings((prev) => ({ ...prev, depositTitle: e.target.value }))
+            }
+            placeholder="ডিপোজিট পেজের শিরোনাম"
+            className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-bold text-white"
+          />
+          {draftSettings.depositBannerUrl?.trim() && (
+            <div className="rounded-xl overflow-hidden border border-white/10 h-28 bg-[#0A0E17]">
+              <img
+                src={draftSettings.depositBannerUrl}
+                alt="Deposit Banner Preview"
+                className="w-full h-full object-cover"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={depInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => handleUploadImage(e, 'depositBannerUrl', 900, 320, 85000)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => depInputRef.current?.click()}
+              className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>ব্যানার আপলোড</span>
+            </button>
+            <input
+              type="text"
+              maxLength={120000}
+              value={draftSettings.depositBannerUrl || ''}
+              onChange={(e) =>
+                setDraftSettings((prev) => ({ ...prev, depositBannerUrl: e.target.value }))
+              }
+              placeholder="অথবা ব্যানারের Image URL দিন"
+              className="flex-1 min-w-[200px] h-9 rounded-xl bg-[#0A0E17] border border-white/15 px-3 text-white"
             />
           </div>
         </div>
+      </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">ডিপোজিট সিস্টেম</span>
-            <input
-              type="checkbox"
-              checked={draftSettings.depositsEnabled}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, depositsEnabled: e.target.checked }))
-              }
-              className="accent-amber-500 w-4 h-4 cursor-pointer"
-            />
-          </label>
-          <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">উইথড্র সিস্টেম</span>
+      {/* Section 4: Dedicated Withdraw Section */}
+      <div className="bg-[#111622] border border-rose-500/25 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-black text-rose-300 flex items-center gap-2">
+              <ArrowDownToLine className="w-4 h-4" />
+              <span>৪. উইথড্র সেকশন</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              সর্বনিম্ন উত্তোলন সীমা, ব্যানার এবং উইথড্রর গুরুত্বপূর্ণ নোট এখান থেকে সেট করুন।
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0A0E17] border border-rose-500/25 text-xs font-bold cursor-pointer">
+            <span className={draftSettings.withdrawalsEnabled ? 'text-emerald-400' : 'text-rose-400'}>
+              {draftSettings.withdrawalsEnabled ? 'উইথড্র চালু' : 'উইথড্র বন্ধ'}
+            </span>
             <input
               type="checkbox"
               checked={draftSettings.withdrawalsEnabled}
               onChange={(e) =>
                 setDraftSettings((prev) => ({ ...prev, withdrawalsEnabled: e.target.checked }))
               }
-              className="accent-amber-500 w-4 h-4 cursor-pointer"
+              className="accent-rose-500 w-4 h-4 cursor-pointer"
             />
           </label>
-          <label className="p-3 rounded-xl bg-[#0A0E17] border border-white/10 flex items-center justify-between cursor-pointer font-bold">
-            <span className="text-slate-200">হোমে "আরো গেম" বাটন</span>
+        </div>
+
+        <div className="max-w-xs space-y-1.5 text-xs">
+          <label className="font-bold text-slate-300">সর্বনিম্ন উইথড্র (৳)</label>
+          <input
+            type="number"
+            min={1}
+            value={draftSettings.minWithdraw}
+            onChange={(e) =>
+              setDraftSettings((prev) => ({ ...prev, minWithdraw: Number(e.target.value) }))
+            }
+            className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-bold text-white tabular-nums"
+          />
+        </div>
+
+        {/* Important Withdraw Note */}
+        <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-amber-500/30 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="font-black text-amber-300">
+              উইথড্র গুরুত্বপূর্ণ নোট (Withdraw Important Note)
+            </label>
+            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              {(draftSettings.withdrawNotice || '').length}/600
+            </span>
+          </div>
+          <textarea
+            rows={3}
+            maxLength={600}
+            value={draftSettings.withdrawNotice || ''}
+            onChange={(e) =>
+              setDraftSettings((prev) => ({ ...prev, withdrawNotice: e.target.value }))
+            }
+            placeholder="যেমন: উইথড্র দেওয়ার আগে আপনার বিকাশ/নগদ পার্সোনাল নম্বর সঠিকভাবে যাচাই করুন। ১৫-৩০ মিনিটের মধ্যে টাকা পাঠানো হবে।"
+            className="w-full rounded-lg bg-[#111622] border border-white/15 p-3 text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+          />
+          <p className="text-[11px] text-slate-400">
+            এই নোটটি সরাসরি ইউজারের উইথড্র পেজে স্পষ্টভাবে দেখানো হবে।
+          </p>
+        </div>
+
+        {/* Withdraw Title & Banner */}
+        <div className="pt-3 border-t border-white/10 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-slate-300">উইথড্র শিরোনাম ও ব্যানার (ঐচ্ছিক)</span>
+            <button
+              type="button"
+              onClick={() =>
+                setDraftSettings((prev) => ({
+                  ...prev,
+                  withdrawBannerUrl: '',
+                  withdrawTitle: 'টাকা উত্তোলন (উইথড্র)',
+                  withdrawNotice:
+                    'আপনার একাউন্ট থেকে উত্তোলনের জন্য নিচের ফর্মটি সঠিক তথ্য দিয়ে পূরণ করে সাবমিট করুন।',
+                }))
+              }
+              className="px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 font-bold text-[11px] cursor-pointer"
+            >
+              ডিফল্টে ফিরুন
+            </button>
+          </div>
+          <input
+            type="text"
+            maxLength={120}
+            value={draftSettings.withdrawTitle || ''}
+            onChange={(e) =>
+              setDraftSettings((prev) => ({ ...prev, withdrawTitle: e.target.value }))
+            }
+            placeholder="উইথড্র পেজের শিরোনাম"
+            className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-bold text-white"
+          />
+          {draftSettings.withdrawBannerUrl?.trim() && (
+            <div className="rounded-xl overflow-hidden border border-white/10 h-28 bg-[#0A0E17]">
+              <img
+                src={draftSettings.withdrawBannerUrl}
+                alt="Withdraw Banner Preview"
+                className="w-full h-full object-cover"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={wdInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => handleUploadImage(e, 'withdrawBannerUrl', 900, 320, 85000)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => wdInputRef.current?.click()}
+              className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>ব্যানার আপলোড</span>
+            </button>
+            <input
+              type="text"
+              maxLength={120000}
+              value={draftSettings.withdrawBannerUrl || ''}
+              onChange={(e) =>
+                setDraftSettings((prev) => ({ ...prev, withdrawBannerUrl: e.target.value }))
+              }
+              placeholder="অথবা ব্যানারের Image URL দিন"
+              className="flex-1 min-w-[200px] h-9 rounded-xl bg-[#0A0E17] border border-white/15 px-3 text-white"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Section 5: Site Link & News Ticker */}
+      <div className="bg-[#111622] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-4 text-xs">
+        <h3 className="text-sm font-black text-amber-300 flex items-center gap-2">
+          <Globe className="w-4 h-4" />
+          <span>৫. সাইট লিংক ও নিউজ টিকার</span>
+        </h3>
+
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
+          <div className="space-y-1.5">
+            <label className="font-bold text-slate-300">
+              আরো গেম / মেইন সাইট লিংক (More Games URL)
+            </label>
+            <input
+              type="text"
+              maxLength={160}
+              value={draftSettings.mainSiteUrl || ''}
+              onChange={(e) =>
+                setDraftSettings((prev) => ({ ...prev, mainSiteUrl: e.target.value }))
+              }
+              placeholder="https://11xbdt.live/"
+              className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white focus:outline-none focus:border-amber-400"
+            />
+          </div>
+          <label className="h-10 px-3.5 rounded-xl bg-[#0A0E17] border border-white/15 flex items-center gap-2.5 cursor-pointer font-bold whitespace-nowrap">
+            <span className="text-slate-200">"আরো গেম" বাটন</span>
             <input
               type="checkbox"
               checked={draftSettings.showMoreGamesButton}
@@ -983,13 +1365,69 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             />
           </label>
         </div>
+
+        {/* Editable Header Trust News Ticker */}
+        <div className="p-3.5 rounded-xl bg-[#0A0E17] border border-emerald-500/25 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="font-black text-emerald-300 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span>হেডার নিউজ টিকার (Scrolling Bar)</span>
+            </label>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  setDraftSettings((prev) => ({
+                    ...prev,
+                    announcementText: DEFAULT_TRUST_TICKER_BN,
+                  }))
+                }
+                className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-amber-300 font-bold text-[11px] cursor-pointer"
+              >
+                ডিফল্ট লেখা বসান
+              </button>
+              <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draftSettings.newsEnabled}
+                  onChange={(e) =>
+                    setDraftSettings((prev) => ({ ...prev, newsEnabled: e.target.checked }))
+                  }
+                  className="accent-emerald-500 w-4 h-4 cursor-pointer"
+                />
+                <span className={draftSettings.newsEnabled ? 'text-emerald-400' : 'text-rose-400'}>
+                  {draftSettings.newsEnabled ? 'চালু' : 'বন্ধ'}
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <textarea
+            rows={2}
+            maxLength={300}
+            value={draftSettings.announcementText}
+            onChange={(e) =>
+              setDraftSettings((prev) => ({ ...prev, announcementText: e.target.value }))
+            }
+            placeholder={DEFAULT_TRUST_TICKER_BN}
+            className="w-full rounded-lg bg-[#111622] border border-white/15 p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>
+              একাধিক বার্তা আলাদা করতে মাঝখানে <code className="text-amber-300 font-mono">|</code> ব্যবহার করুন।
+            </span>
+            <span className="font-mono tabular-nums">
+              {draftSettings.announcementText.length}/300
+            </span>
+          </div>
+        </div>
       </div>
 
-      {/* Section 4: Header/Footer Logo & Home Hero Banner */}
+      {/* Header/Footer Logo & Home Hero Banner */}
       <div className="bg-[#111622] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-5">
         <h3 className="text-sm font-black text-amber-300 flex items-center gap-2">
           <ImageIcon className="w-4 h-4" />
-          <span>৪. হেডার ও ফুটার লোগো ও হোম হিরো ব্যানার</span>
+          <span>হেডার ও ফুটার লোগো ও হোম হিরো ব্যানার</span>
         </h3>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
@@ -1109,9 +1547,9 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
         </div>
       </div>
 
-      {/* Section 5: Registration Banner */}
+      {/* Registration Banner */}
       <div className="bg-[#111622] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-3 text-xs">
-        <h3 className="text-sm font-black text-amber-300">৫. রেজিস্ট্রেশন পেজের ব্যানার ছবি</h3>
+        <h3 className="text-sm font-black text-amber-300">রেজিস্ট্রেশন পেজের ব্যানার ছবি</h3>
         <div className="rounded-xl overflow-hidden border border-white/10 bg-[#0A0E17] h-28 sm:h-36 flex items-center justify-center">
           {draftSettings.regBannerUrl?.trim() ? (
             <img
@@ -1159,178 +1597,6 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
               মুছুন
             </button>
           )}
-        </div>
-      </div>
-
-      {/* Section 6: Deposit Banner & Text */}
-      <div className="bg-[#111622] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-black text-amber-300">
-            ৬. ডিপোজিট পেজের ব্যানার ও বার্তা সেটিংস (DEPOSIT CONTENT)
-          </h3>
-          <button
-            type="button"
-            onClick={() =>
-              setDraftSettings((prev) => ({
-                ...prev,
-                depositBannerUrl: '',
-                depositTitle: 'টাকা জমা দিন (ডিপোজিট)',
-                depositNotice:
-                  'টাকা পাঠানোর আগে পেমেন্ট নাম্বারটি সতর্কতার সাথে যাচাই করুন। পেমেন্ট সম্পন্ন হবার পর, যাচাইকরণের জন্য নিচে আপনার লেনদেনের তথ্য জমা দিন।',
-              }))
-            }
-            className="px-3 py-1 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 font-bold cursor-pointer"
-          >
-            ডিফল্ট ডিপোজিট ব্যানারে ফিরুন
-          </button>
-        </div>
-
-        {draftSettings.depositBannerUrl?.trim() && (
-          <div className="rounded-xl overflow-hidden border border-white/10 h-28 bg-[#0A0E17]">
-            <img
-              src={draftSettings.depositBannerUrl}
-              alt="Deposit Banner Preview"
-              className="w-full h-full object-cover"
-              referrerPolicy="no-referrer"
-            />
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={depInputRef}
-            type="file"
-            accept="image/*"
-            onChange={(e) => handleUploadImage(e, 'depositBannerUrl', 900, 320, 85000)}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => depInputRef.current?.click()}
-            className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>ডিপোজিট ব্যানার আপলোড</span>
-          </button>
-          <input
-            type="text"
-            maxLength={120000}
-            value={draftSettings.depositBannerUrl || ''}
-            onChange={(e) =>
-              setDraftSettings((prev) => ({ ...prev, depositBannerUrl: e.target.value }))
-            }
-            placeholder="অথবা ব্যানারের Image URL দিন"
-            className="flex-1 min-w-[200px] h-9 rounded-xl bg-[#0A0E17] border border-white/15 px-3 text-white"
-          />
-        </div>
-
-        <div className="space-y-2">
-          <input
-            type="text"
-            maxLength={120}
-            value={draftSettings.depositTitle || ''}
-            onChange={(e) =>
-              setDraftSettings((prev) => ({ ...prev, depositTitle: e.target.value }))
-            }
-            placeholder="ডিপোজিট পেজের শিরোনাম"
-            className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-bold text-white"
-          />
-          <textarea
-            rows={2}
-            maxLength={600}
-            value={draftSettings.depositNotice || ''}
-            onChange={(e) =>
-              setDraftSettings((prev) => ({ ...prev, depositNotice: e.target.value }))
-            }
-            placeholder="ডিপোজিট পেজের নির্দেশনা / সতর্কতা বার্তা"
-            className="w-full rounded-xl bg-[#0A0E17] border border-white/15 p-3 text-white"
-          />
-        </div>
-      </div>
-
-      {/* Section 7: Withdraw Banner & Text */}
-      <div className="bg-[#111622] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-black text-amber-300">
-            ৭. উইথড্র পেজের ব্যানার ও বার্তা সেটিংস (WITHDRAW CONTENT)
-          </h3>
-          <button
-            type="button"
-            onClick={() =>
-              setDraftSettings((prev) => ({
-                ...prev,
-                withdrawBannerUrl: '',
-                withdrawTitle: 'টাকা উত্তোলন (উইথড্র)',
-                withdrawNotice:
-                  'আপনার একাউন্ট থেকে উত্তোলনের জন্য নিচের ফর্মটি সঠিক তথ্য দিয়ে পূরণ করে সাবমিট করুন।',
-              }))
-            }
-            className="px-3 py-1 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 font-bold cursor-pointer"
-          >
-            ডিফল্ট উইথড্র ব্যানারে ফিরুন
-          </button>
-        </div>
-
-        {draftSettings.withdrawBannerUrl?.trim() && (
-          <div className="rounded-xl overflow-hidden border border-white/10 h-28 bg-[#0A0E17]">
-            <img
-              src={draftSettings.withdrawBannerUrl}
-              alt="Withdraw Banner Preview"
-              className="w-full h-full object-cover"
-              referrerPolicy="no-referrer"
-            />
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={wdInputRef}
-            type="file"
-            accept="image/*"
-            onChange={(e) => handleUploadImage(e, 'withdrawBannerUrl', 900, 320, 85000)}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => wdInputRef.current?.click()}
-            className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>উইথড্র ব্যানার আপলোড</span>
-          </button>
-          <input
-            type="text"
-            maxLength={120000}
-            value={draftSettings.withdrawBannerUrl || ''}
-            onChange={(e) =>
-              setDraftSettings((prev) => ({ ...prev, withdrawBannerUrl: e.target.value }))
-            }
-            placeholder="অথবা ব্যানারের Image URL দিন"
-            className="flex-1 min-w-[200px] h-9 rounded-xl bg-[#0A0E17] border border-white/15 px-3 text-white"
-          />
-        </div>
-
-        <div className="space-y-2">
-          <input
-            type="text"
-            maxLength={120}
-            value={draftSettings.withdrawTitle || ''}
-            onChange={(e) =>
-              setDraftSettings((prev) => ({ ...prev, withdrawTitle: e.target.value }))
-            }
-            placeholder="উইথড্র পেজের শিরোনাম"
-            className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-bold text-white"
-          />
-          <textarea
-            rows={2}
-            maxLength={600}
-            value={draftSettings.withdrawNotice || ''}
-            onChange={(e) =>
-              setDraftSettings((prev) => ({ ...prev, withdrawNotice: e.target.value }))
-            }
-            placeholder="উইথড্র পেজের নির্দেশনা / নোটিশ বার্তা"
-            className="w-full rounded-xl bg-[#0A0E17] border border-white/15 p-3 text-white"
-          />
         </div>
       </div>
 

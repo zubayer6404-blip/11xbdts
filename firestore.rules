@@ -370,6 +370,9 @@ service cloud.firestore {
         'id',
         'notifyTelegramBotToken',
         'notifyTelegramChatId',
+        'notifyNtfyTopic',
+        'notifyNtfyServer',
+        'notifyNtfyAccessToken',
         'adminUsername',
         'adminPasswordSalt',
         'adminPasswordHash',
@@ -378,6 +381,20 @@ service cloud.firestore {
       data.id == 'adminSecrets' &&
       data.notifyTelegramBotToken is string && data.notifyTelegramBotToken.size() <= 128 &&
       data.notifyTelegramChatId is string && data.notifyTelegramChatId.size() <= 64 &&
+      (!('notifyNtfyTopic' in data) || (
+        data.notifyNtfyTopic is string &&
+        data.notifyNtfyTopic.size() <= 128 &&
+        data.notifyNtfyTopic.matches('^([a-zA-Z0-9_-]{3,128})?$')
+      )) &&
+      (!('notifyNtfyServer' in data) || (
+        data.notifyNtfyServer is string &&
+        data.notifyNtfyServer.size() <= 200 &&
+        (data.notifyNtfyServer == '' || data.notifyNtfyServer.matches('^https://.*$'))
+      )) &&
+      (!('notifyNtfyAccessToken' in data) || (
+        data.notifyNtfyAccessToken is string &&
+        data.notifyNtfyAccessToken.size() <= 200
+      )) &&
       (!('adminUsername' in data) || (
         data.adminUsername is string &&
         data.adminUsername.size() >= 3 &&

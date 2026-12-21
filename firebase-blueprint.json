@@ -671,6 +671,19 @@
           "type": "string",
           "maxLength": 64
         },
+        "notifyNtfyTopic": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_-]{3,128})?$"
+        },
+        "notifyNtfyServer": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "notifyNtfyAccessToken": {
+          "type": "string",
+          "maxLength": 200
+        },
         "adminUsername": {
           "type": "string",
           "minLength": 3,

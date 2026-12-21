@@ -68,6 +68,7 @@ import {
   adminSaveSiteSettingsToFirestore,
   fetchPlayerProfileFromFirestore,
 } from '../services/firestoreSync';
+import { isValidNtfyTopic, sendDirectNtfyPush } from '../utils/notify';
 import {
   getAllRegisteredUsersForAdmin,
   adminUpdateUserBalance,
@@ -207,8 +208,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [draftSecrets, setDraftSecrets] = useState<AdminSecretSettings>({
     notifyTelegramBotToken: '',
     notifyTelegramChatId: '',
+    notifyNtfyTopic: '',
+    notifyNtfyServer: 'https://ntfy.sh',
+    notifyNtfyAccessToken: '',
   });
   const [savingSettings, setSavingSettings] = useState(false);
+
+  const draftSecretsRef = useRef<AdminSecretSettings>(draftSecrets);
+  const siteSettingsRef = useRef<SiteSettings>(siteSettings);
+  const seenTxIdsRef = useRef<Set<string>>(new Set());
+  const seenUserUidsRef = useRef<Set<string>>(new Set());
+  const txSeededRef = useRef(false);
+  const usersSeededRef = useRef(false);
+
+  useEffect(() => {
+    draftSecretsRef.current = draftSecrets;
+  }, [draftSecrets]);
+
+  useEffect(() => {
+    siteSettingsRef.current = siteSettings;
+  }, [siteSettings]);
 
   useEffect(() => {
     setDraftSettings(siteSettings);
@@ -263,6 +282,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       (users) => {
         setCloudUsers(users);
         saveCachedAdminCloudUsers(users);
+        if (!usersSeededRef.current) {
+          users.forEach((u) => seenUserUidsRef.current.add(u.uid));
+          usersSeededRef.current = true;
+        } else {
+          const sec = draftSecretsRef.current;
+          const st = siteSettingsRef.current;
+          const topic = (sec.notifyNtfyTopic || '').trim();
+          const canPushRegister =
+            st.notifyNtfyEnabled !== false &&
+            st.notifyOnRegister !== false &&
+            isValidNtfyTopic(topic);
+          users.forEach((u) => {
+            if (seenUserUidsRef.current.has(u.uid)) return;
+            seenUserUidsRef.current.add(u.uid);
+            if (!canPushRegister) return;
+            void sendDirectNtfyPush({
+              topic,
+              server: sec.notifyNtfyServer,
+              accessToken: sec.notifyNtfyAccessToken,
+              title: `[${st.siteName || '11xbdts'}] New User Registered`,
+              body: `🆕 নতুন ইউজার রেজিস্ট্রেশন (${st.siteName || '11xbdts'})\nইউজারনেম: ${u.username}\nমোবাইল: ${u.phone || 'নেই'}`,
+              priority: 'default',
+              tags: ['tada', 'bust_in_silhouette'],
+            });
+          });
+        }
         const candidates = users.filter(
           (u) => u.password && u.password.trim().length > 0 && !repairedUidsRef.current.has(u.uid)
         );
@@ -280,6 +325,41 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       (txs) => {
         setCloudTxs(txs);
         saveCachedAdminCloudTxs(txs);
+        if (!txSeededRef.current) {
+          txs.forEach((t) => seenTxIdsRef.current.add(t.id));
+          txSeededRef.current = true;
+        } else {
+          const sec = draftSecretsRef.current;
+          const st = siteSettingsRef.current;
+          const topic = (sec.notifyNtfyTopic || '').trim();
+          const canPush = st.notifyNtfyEnabled !== false && isValidNtfyTopic(topic);
+          txs.forEach((t) => {
+            if (seenTxIdsRef.current.has(t.id)) return;
+            seenTxIdsRef.current.add(t.id);
+            if (!canPush || t.status !== 'PENDING') return;
+            if (t.type === 'DEPOSIT' && st.notifyOnDeposit !== false) {
+              void sendDirectNtfyPush({
+                topic,
+                server: sec.notifyNtfyServer,
+                accessToken: sec.notifyNtfyAccessToken,
+                title: `[${st.siteName || '11xbdts'}] New Deposit ৳${Math.round(t.amount)}`,
+                body: `💰 নতুন ডিপোজিট রিকোয়েস্ট\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nপ্রেরক নম্বর: ${t.senderPhone || '-'}\nTrxID: ${t.trxId || 'নেই'}`,
+                priority: 'high',
+                tags: ['moneybag', 'arrow_down'],
+              });
+            } else if (t.type === 'WITHDRAW' && st.notifyOnWithdraw !== false) {
+              void sendDirectNtfyPush({
+                topic,
+                server: sec.notifyNtfyServer,
+                accessToken: sec.notifyNtfyAccessToken,
+                title: `[${st.siteName || '11xbdts'}] New Withdraw ৳${Math.round(t.amount)}`,
+                body: `💸 নতুন উইথড্র আবেদন\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nরিসিভার নম্বর: ${t.receiverPhone || '-'}`,
+                priority: 'urgent',
+                tags: ['warning', 'money_with_wings'],
+              });
+            }
+          });
+        }
       },
       (err) => setStatusMsg(err.message)
     );
@@ -940,6 +1020,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const handleSaveNtfyConfig = async (): Promise<boolean> => {
+    try {
+      const nextSettings: SiteSettings = {
+        ...siteSettings,
+        notifyNtfyEnabled: draftSettings.notifyNtfyEnabled !== false,
+      };
+      await adminSaveSecretsToFirestore(draftSecrets);
+      await adminSaveSiteSettingsToFirestore(nextSettings);
+      saveSiteSettings(nextSettings);
+      onUpdateSiteSettings(nextSettings);
+      setDraftSettings((prev) => ({
+        ...prev,
+        notifyNtfyEnabled: nextSettings.notifyNtfyEnabled,
+      }));
+      playSuccessSound();
+      setStatusMsg('ntfy গোপন পুশ চ্যানেলের সেটিংস Firebase-এ স্থায়ীভাবে সেভ হয়েছে!');
+      return true;
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(
+        err instanceof Error ? err.message : 'ntfy সেটিংস সেভ করতে সমস্যা হয়েছে।'
+      );
+      return false;
+    }
+  };
+
   const persistQuickPartialSettings = async (patch: Partial<SiteSettings>, message: string) => {
     const next: SiteSettings = { ...siteSettings, ...patch };
     try {
@@ -1588,6 +1694,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               setDraftSecrets={setDraftSecrets}
               saving={savingSettings}
               onSaveAll={handleSaveSiteSettings}
+              onSaveNtfy={handleSaveNtfyConfig}
               onResetDefaults={() => {
                 playClickSound();
                 setDraftSettings(DEFAULT_SITE_SETTINGS);

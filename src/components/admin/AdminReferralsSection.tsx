@@ -20,6 +20,11 @@ import {
 } from 'lucide-react';
 import { ReferralCodeItem, AffiliateRequestItem } from '../../types';
 import { CloudUserRecord } from '../../services/firestoreSync';
+import {
+  buildShortReferralDisplay,
+  buildShortReferralUrl,
+  getShortReferralHost,
+} from '../../utils/referralUrl';
 
 interface AdminReferralsSectionProps {
   referralCodes: ReferralCodeItem[];
@@ -84,7 +89,7 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
     }
   }
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://yoursite.com';
+  const shortHost = getShortReferralHost();
 
   const handleCopyText = (key: string, text: string) => {
     navigator.clipboard?.writeText(text);
@@ -232,7 +237,7 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
                 affDraftBonuses[req.id] ??
                 String(typeof req.bonusAmount === 'number' ? req.bonusAmount : 50);
               const approvedCode = req.assignedCode || req.desiredCode;
-              const approvedShareUrl = `${origin}/register?ref=${encodeURIComponent(approvedCode)}`;
+              const approvedShareUrl = buildShortReferralUrl(approvedCode);
               const isBusy = processingAffId === req.id;
 
               return (
@@ -421,7 +426,7 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
           <LinkIcon className="w-4 h-4 text-violet-400 shrink-0" />
           <div className="min-w-0">
             <div className="font-black text-violet-200">
-              এজেন্ট রেফারেল লিংক ফরম্যাট: <span className="font-mono text-white">{origin}/register?ref=CODE</span>
+              এজেন্ট রেফারেল লিংক ফরম্যাট: <span className="font-mono text-white">{shortHost}/code</span>
             </div>
             <div className="text-[11px] text-slate-400">
               যেকোনো কোডের লিংক কপি করে শেয়ার করলে রেজিস্ট্রেশন পেজে কোডটি অটো বসে যাবে।
@@ -551,7 +556,8 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
               </thead>
               <tbody className="divide-y divide-white/8 text-xs">
                 {filteredCodes.map((item) => {
-                  const shareUrl = `${origin}/register?ref=${encodeURIComponent(item.code)}`;
+                  const shareUrl = buildShortReferralUrl(item.code);
+                  const shareDisplay = buildShortReferralDisplay(item.code);
                   const usedCount = usageMap.get(item.code.toUpperCase()) || 0;
                   const bonusDraft = editBonuses[item.code] ?? String(item.bonusAmount);
                   return (
@@ -595,7 +601,7 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
                           </button>
                         </div>
                         <div className="text-[11px] text-slate-400 font-mono truncate max-w-[260px] mt-1">
-                          {shareUrl}
+                          {shareDisplay}
                         </div>
                       </td>
                       <td className="py-3 px-2 align-top">

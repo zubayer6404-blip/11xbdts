@@ -26,6 +26,48 @@ export interface NotifyStatusResponse {
   ntfyConfigured: boolean;
 }
 
+export interface NtfyClientConfig {
+  topic: string;
+  server?: string;
+  accessToken?: string;
+}
+
+const NTFY_TOPIC_REGEX = /^[a-zA-Z0-9_-]{3,128}$/;
+
+export function isValidNtfyTopic(raw?: string): boolean {
+  return NTFY_TOPIC_REGEX.test((raw || '').trim());
+}
+
+export function normalizeNtfyServerUrl(raw?: string): string {
+  const fallback = 'https://ntfy.sh';
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return fallback;
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return fallback;
+  }
+}
+
+export function generateSecretNtfyTopic(): string {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(8);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let suffix = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `xbdt-live-${suffix}`;
+}
+
 export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPayload): void {
   try {
     if (payload.type === 'DEPOSIT' && siteSettings.notifyOnDeposit === false) return;
@@ -57,10 +99,119 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
   }
 }
 
+export async function sendDirectNtfyPush(params: {
+  topic: string;
+  server?: string;
+  accessToken?: string;
+  title: string;
+  body: string;
+  priority?: 'default' | 'high' | 'urgent';
+  tags?: string[];
+}): Promise<NotifyChannelResult> {
+  const topic = (params.topic || '').trim();
+  if (!isValidNtfyTopic(topic)) {
+    return {
+      ok: false,
+      skipped: true,
+      error: 'বৈধ গোপন টপিক নাম দিন (ইংরেজি অক্ষর, সংখ্যা, - বা _)।',
+    };
+  }
+  const baseUrl = normalizeNtfyServerUrl(params.server);
+  const token = (params.accessToken || '').replace(/[\r\n]+/g, '').trim().slice(0, 200);
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'text/plain; charset=utf-8',
+      Title: params.title.replace(/[^\x20-\x7E]/g, '').trim() || 'Admin Alert',
+      Priority: params.priority || 'high',
+      Tags: (params.tags || ['bell']).join(','),
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const resp = await fetch(`${baseUrl}/${encodeURIComponent(topic)}`, {
+      method: 'POST',
+      headers,
+      body: params.body,
+    });
+    if (!resp.ok) {
+      if (resp.status === 429) {
+        return {
+          ok: false,
+          error: 'ntfy 429 লিমিট — Access Token (tk_...) যোগ করুন।',
+        };
+      }
+      return { ok: false, error: `ntfy error (${resp.status})` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'ntfy সার্ভারে সংযোগ ব্যর্থ হয়েছে।' };
+  }
+}
+
+export async function sendNtfyTestAlert(params: {
+  idToken?: string;
+  ntfy: NtfyClientConfig;
+}): Promise<NotifyChannelResult> {
+  const topic = (params.ntfy.topic || '').trim();
+  if (!isValidNtfyTopic(topic)) {
+    return {
+      ok: false,
+      error: 'বৈধ গোপন টপিক নাম দিন অথবা “নতুন গোপন টপিক বানান” চাপুন।',
+    };
+  }
+  const server = normalizeNtfyServerUrl(params.ntfy.server);
+  const accessToken = (params.ntfy.accessToken || '').trim();
+
+  if (params.idToken) {
+    try {
+      const res = await fetch('/api/notify/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.idToken}`,
+        },
+        body: JSON.stringify({
+          channel: 'ntfy',
+          ntfy: { topic, server, accessToken },
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          ntfy?: NotifyChannelResult;
+          error?: string;
+        };
+        if (res.ok && data.ntfy) return data.ntfy;
+        if (res.status !== 404 && res.status !== 405 && data.error) {
+          return { ok: false, error: data.error };
+        }
+      }
+    } catch {
+      // Static deploy (e.g. Cloudflare Pages) — fall through to direct HTTPS push
+    }
+  }
+
+  const timeText = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
+  return sendDirectNtfyPush({
+    topic,
+    server,
+    accessToken,
+    title: 'Admin ntfy Test OK',
+    body: `✅ টেস্ট নোটিফিকেশন সফল!\nআপনার গোপন ntfy চ্যানেল (${topic}) এখন সক্রিয় আছে।\nসময়: ${timeText}`,
+    priority: 'high',
+    tags: ['white_check_mark', 'bell'],
+  });
+}
+
 export async function getNotificationStatus(): Promise<NotifyStatusResponse> {
   try {
     const res = await fetch('/api/notify/status');
     if (!res.ok) return { telegramConfigured: false, ntfyConfigured: false };
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { telegramConfigured: false, ntfyConfigured: false };
+    }
     const data = (await res.json()) as Partial<NotifyStatusResponse>;
     return {
       telegramConfigured: Boolean(data.telegramConfigured),
@@ -71,12 +222,23 @@ export async function getNotificationStatus(): Promise<NotifyStatusResponse> {
   }
 }
 
-export async function sendAdminTestAlert(idToken: string): Promise<{
+export async function sendAdminTestAlert(
+  idToken: string,
+  ntfyOverride?: NtfyClientConfig
+): Promise<{
   ok: boolean;
   telegram: NotifyChannelResult;
   ntfy: NotifyChannelResult;
   error?: string;
 }> {
+  const cleanNtfy =
+    ntfyOverride && isValidNtfyTopic(ntfyOverride.topic)
+      ? {
+          topic: ntfyOverride.topic.trim(),
+          server: normalizeNtfyServerUrl(ntfyOverride.server),
+          accessToken: (ntfyOverride.accessToken || '').trim(),
+        }
+      : undefined;
   try {
     const res = await fetch('/api/notify/test', {
       method: 'POST',
@@ -84,8 +246,28 @@ export async function sendAdminTestAlert(idToken: string): Promise<{
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({}),
+      body: JSON.stringify({
+        channel: 'all',
+        ...(cleanNtfy ? { ntfy: cleanNtfy } : {}),
+      }),
     });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      if (cleanNtfy) {
+        const directNtfy = await sendNtfyTestAlert({ ntfy: cleanNtfy });
+        return {
+          ok: directNtfy.ok,
+          telegram: { ok: false, skipped: true, error: 'সার্ভার API পাওয়া যায়নি' },
+          ntfy: directNtfy,
+        };
+      }
+      return {
+        ok: false,
+        telegram: { ok: false, error: 'সার্ভার সংযোগ পাওয়া যায়নি' },
+        ntfy: { ok: false, error: 'সার্ভার সংযোগ পাওয়া যায়নি' },
+        error: 'সার্ভার সংযোগ পাওয়া যায়নি',
+      };
+    }
     const data = (await res.json()) as {
       ok?: boolean;
       telegram?: NotifyChannelResult;
@@ -99,6 +281,14 @@ export async function sendAdminTestAlert(idToken: string): Promise<{
       error: data.error,
     };
   } catch {
+    if (cleanNtfy) {
+      const directNtfy = await sendNtfyTestAlert({ ntfy: cleanNtfy });
+      return {
+        ok: directNtfy.ok,
+        telegram: { ok: false, error: 'সার্ভার সংযোগ পাওয়া যায়নি' },
+        ntfy: directNtfy,
+      };
+    }
     return {
       ok: false,
       telegram: { ok: false, error: 'সার্ভার সংযোগ পাওয়া যায়নি' },

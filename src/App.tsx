@@ -35,6 +35,10 @@ import {
 } from './services/firestoreSync';
 import { setMuted } from './utils/audio';
 import { sendAdminAlert } from './utils/notify';
+import {
+  extractReferralCodeFromPath,
+  readReferralCodeFromLocation,
+} from './utils/referralUrl';
 import { resolveEffectiveWinRate, setRuntimeEffectiveWinRate } from './utils/winRate';
 import { MINI_GAMES } from './data/gamesData';
 import { Header } from './components/Header';
@@ -117,19 +121,27 @@ const TAB_TITLES: Partial<Record<ActiveTab, string>> = {
   game: 'গেম প্লে - 11xbdts',
 };
 
-function parseRoute(pathname: string): { tab: ActiveTab; gameId: string | null } {
+function parseRoute(pathname: string): {
+  tab: ActiveTab;
+  gameId: string | null;
+  refCode: string;
+} {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean.startsWith('/game/')) {
     const gameId = decodeURIComponent(clean.slice('/game/'.length));
-    return { tab: gameId ? 'game' : 'home', gameId: gameId || null };
+    return { tab: gameId ? 'game' : 'home', gameId: gameId || null, refCode: '' };
   }
   const matched = (Object.entries(TAB_PATHS) as [ActiveTab, string][]).find(
     ([, path]) => path === clean
   );
   if (matched) {
-    return { tab: matched[0], gameId: null };
+    return { tab: matched[0], gameId: null, refCode: '' };
   }
-  return { tab: 'home', gameId: null };
+  const shortRef = extractReferralCodeFromPath(clean);
+  if (shortRef) {
+    return { tab: 'register', gameId: null, refCode: shortRef };
+  }
+  return { tab: 'home', gameId: null, refCode: '' };
 }
 
 function getPathForTab(tab: ActiveTab): string {
@@ -204,6 +216,9 @@ export default function App() {
     const initialGames = getEffectiveGames(MINI_GAMES, getStoredSiteSettings().gameOverrides);
     return initialGames.find((g) => g.id === gameId) || null;
   });
+  const [initialRefCode, setInitialRefCode] = useState<string>(() =>
+    readReferralCodeFromLocation()
+  );
 
   const lastNonGameTabRef = useRef<ActiveTab>('home');
   const pendingReturnGameRef = useRef<MiniGame | null>(null);
@@ -368,7 +383,15 @@ export default function App() {
 
   useEffect(() => {
     const handlePopState = () => {
-      const { tab, gameId } = parseRoute(window.location.pathname);
+      const { tab, gameId, refCode } = parseRoute(window.location.pathname);
+      if (refCode) {
+        setInitialRefCode(refCode);
+      } else {
+        const queryRef = (new URLSearchParams(window.location.search).get('ref') || '')
+          .trim()
+          .toUpperCase();
+        if (queryRef) setInitialRefCode(queryRef);
+      }
       if (tab === 'vip-club' || tab === 'more-games') {
         persistVipState(true);
       }
@@ -998,6 +1021,7 @@ export default function App() {
             siteName={siteSettings.siteName}
             siteLogoUrl={siteSettings.siteLogoUrl}
             regBannerUrl={siteSettings.regBannerUrl}
+            initialRefCode={initialRefCode}
             onBackHome={() => navigateTo('home')}
             onGoLogin={() => navigateTo('login')}
             onRegisterSuccess={(newUser, regPassword, bonusTx) => {

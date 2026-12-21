@@ -61,7 +61,7 @@ export const PaymentLogoBadge: React.FC<PaymentLogoBadgeProps> = ({ brand, size 
         <img
           src={PAYMENT_LOGO_URLS.rocket}
           alt="Rocket"
-          className="w-full h-full object-cover object-center scale-[1.27]"
+          className="w-full h-full object-cover object-center scale-[1.29]"
           loading="lazy"
         />
       </div>

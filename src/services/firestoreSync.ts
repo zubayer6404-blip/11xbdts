@@ -1988,18 +1988,32 @@ export async function adminDeleteAffiliateRequestInFirestore(
 }
 
 export async function adminLoadSecretsFromFirestore(): Promise<AdminSecretSettings> {
+  const empty: AdminSecretSettings = {
+    notifyTelegramBotToken: '',
+    notifyTelegramChatId: '',
+    notifyNtfyTopic: '',
+    notifyNtfyServer: 'https://ntfy.sh',
+    notifyNtfyAccessToken: '',
+  };
   if (!auth.currentUser) {
-    return { notifyTelegramBotToken: '', notifyTelegramChatId: '' };
+    return empty;
   }
   try {
     const snap = await getDoc(doc(db, 'siteSettings', 'adminSecrets'));
     if (!snap.exists()) {
-      return { notifyTelegramBotToken: '', notifyTelegramChatId: '' };
+      return empty;
     }
     const d = snap.data();
     return {
       notifyTelegramBotToken: String(d.notifyTelegramBotToken || ''),
       notifyTelegramChatId: String(d.notifyTelegramChatId || ''),
+      notifyNtfyTopic: typeof d.notifyNtfyTopic === 'string' ? d.notifyNtfyTopic : '',
+      notifyNtfyServer:
+        typeof d.notifyNtfyServer === 'string' && d.notifyNtfyServer.trim()
+          ? d.notifyNtfyServer.trim()
+          : 'https://ntfy.sh',
+      notifyNtfyAccessToken:
+        typeof d.notifyNtfyAccessToken === 'string' ? d.notifyNtfyAccessToken : '',
       ...(typeof d.adminUsername === 'string' && d.adminUsername.trim()
         ? { adminUsername: String(d.adminUsername) }
         : {}),
@@ -2011,8 +2025,19 @@ export async function adminLoadSecretsFromFirestore(): Promise<AdminSecretSettin
         : {}),
     };
   } catch {
-    return { notifyTelegramBotToken: '', notifyTelegramChatId: '' };
+    return empty;
   }
+}
+
+function sanitizeNtfyTopicForRule(raw?: string): string {
+  const cleaned = (raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  return cleaned.length >= 3 ? cleaned : '';
+}
+
+function sanitizeNtfyServerForRule(raw?: string): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '').slice(0, 200);
+  if (!trimmed) return 'https://ntfy.sh';
+  return /^https:\/\/.+/i.test(trimmed) ? trimmed : 'https://ntfy.sh';
 }
 
 export async function adminSaveSecretsToFirestore(
@@ -2024,6 +2049,9 @@ export async function adminSaveSecretsToFirestore(
       id: 'adminSecrets',
       notifyTelegramBotToken: clampStr(secrets.notifyTelegramBotToken || '', 128),
       notifyTelegramChatId: clampStr(secrets.notifyTelegramChatId || '', 64),
+      notifyNtfyTopic: sanitizeNtfyTopicForRule(secrets.notifyNtfyTopic),
+      notifyNtfyServer: sanitizeNtfyServerForRule(secrets.notifyNtfyServer),
+      notifyNtfyAccessToken: clampStr(secrets.notifyNtfyAccessToken || '', 200),
       updatedAt: serverTimestamp(),
     };
     await setDoc(doc(db, 'siteSettings', 'adminSecrets'), payload, { merge: true });
@@ -2076,6 +2104,9 @@ export async function adminSavePanelCredentials(creds: {
       id: 'adminSecrets',
       notifyTelegramBotToken: clampStr(String(existingData.notifyTelegramBotToken || ''), 128),
       notifyTelegramChatId: clampStr(String(existingData.notifyTelegramChatId || ''), 64),
+      notifyNtfyTopic: sanitizeNtfyTopicForRule(String(existingData.notifyNtfyTopic || '')),
+      notifyNtfyServer: sanitizeNtfyServerForRule(String(existingData.notifyNtfyServer || '')),
+      notifyNtfyAccessToken: clampStr(String(existingData.notifyNtfyAccessToken || ''), 200),
       adminUsername: clampStr(creds.adminUsername.trim(), 40),
       adminPasswordSalt: creds.adminPasswordSalt.trim(),
       adminPasswordHash: creds.adminPasswordHash.trim(),

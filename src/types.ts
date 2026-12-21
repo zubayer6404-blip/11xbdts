@@ -108,6 +108,9 @@ export interface GameOverrideItem {
 export interface AdminSecretSettings {
   notifyTelegramBotToken: string;
   notifyTelegramChatId: string;
+  notifyNtfyTopic?: string;
+  notifyNtfyServer?: string;
+  notifyNtfyAccessToken?: string;
   adminUsername?: string;
   adminPasswordSalt?: string;
   adminPasswordHash?: string;
