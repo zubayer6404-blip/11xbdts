@@ -10,6 +10,8 @@ import {
   EyeOff,
   PlusCircle,
   MinusCircle,
+  KeyRound,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { PaymentMethod } from '../../types';
@@ -41,6 +43,12 @@ interface AdminRegistrationsSectionProps {
   onSaveReferral: (uid: string) => void;
   onSaveWinRate: (uid: string, resetToDefault?: boolean) => void;
   onDeleteUser: (uid: string) => void;
+  onResetPassword?: (
+    user: CloudUserRecord,
+    newPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onSyncAllLogins?: () => void;
+  syncingLogins?: boolean;
 }
 
 export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps> = ({
@@ -61,11 +69,19 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
   onSaveReferral,
   onSaveWinRate,
   onDeleteUser,
+  onResetPassword,
+  onSyncAllLogins,
+  syncingLogins = false,
 }) => {
   const [search, setSearch] = useState('');
   const [filterTab, setFilterTab] = useState<'ALL' | 'VIP' | 'REFERRED'>('ALL');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
+  const [passwordModalUser, setPasswordModalUser] = useState<CloudUserRecord | null>(null);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [passwordModalError, setPasswordModalError] = useState('');
+  const [passwordModalSaving, setPasswordModalSaving] = useState(false);
   const [directModal, setDirectModal] = useState<{
     user: CloudUserRecord;
     txType: 'DEPOSIT' | 'WITHDRAW';
@@ -119,6 +135,17 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {onSyncAllLogins && (
+            <button
+              type="button"
+              onClick={onSyncAllLogins}
+              disabled={syncingLogins}
+              className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingLogins ? 'animate-spin' : ''}`} />
+              <span>{syncingLogins ? 'সিঙ্ক হচ্ছে...' : 'লগইন সিঙ্ক করুন'}</span>
+            </button>
+          )}
           <span className="px-3 py-1.5 rounded-lg bg-emerald-500/12 border border-emerald-400/25 text-emerald-300 font-black tabular-nums">
             মোট ব্যালেন্স: ৳{totalBalance.toFixed(0)}
           </span>
@@ -281,7 +308,36 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
                                 <Copy className="w-3 h-3" />
                               )}
                             </button>
+                            {onResetPassword && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPasswordModalUser(u);
+                                  setNewPasswordInput(u.password || '');
+                                  setShowNewPassword(false);
+                                  setPasswordModalError('');
+                                }}
+                                className="p-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 cursor-pointer"
+                                title="পাসওয়ার্ড পরিবর্তন / লগইন ফিক্স করুন"
+                              >
+                                <KeyRound className="w-3 h-3" />
+                              </button>
+                            )}
                           </div>
+                        ) : onResetPassword ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPasswordModalUser(u);
+                              setNewPasswordInput('');
+                              setShowNewPassword(false);
+                              setPasswordModalError('');
+                            }}
+                            className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <KeyRound className="w-3 h-3" />
+                            <span>সেট করুন</span>
+                          </button>
                         ) : (
                           <span className="text-[11px] text-slate-500">—</span>
                         )}
@@ -640,6 +696,98 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
                     : directModal.txType === 'DEPOSIT'
                       ? 'ডিপোজিট নিশ্চিত করুন'
                       : 'উইথড্র নিশ্চিত করুন'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Reset Player Password Modal */}
+      {passwordModalUser && onResetPassword && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className="w-full max-w-sm bg-[#111622] border border-amber-500/35 rounded-2xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-300 flex items-center justify-center">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white">পাসওয়ার্ড সেট ও লগইন সচল</h3>
+                  <p className="text-xs text-slate-400">{passwordModalUser.username}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordModalUser(null)}
+                className="p-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPasswordModalError('');
+                const clean = newPasswordInput.trim();
+                if (clean.length < 4) {
+                  setPasswordModalError('পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।');
+                  return;
+                }
+                setPasswordModalSaving(true);
+                const res = await onResetPassword(passwordModalUser, clean);
+                setPasswordModalSaving(false);
+                if (res.ok) {
+                  setPasswordModalUser(null);
+                } else {
+                  setPasswordModalError(res.error || 'আপডেট ব্যর্থ হয়েছে।');
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  নতুন পাসওয়ার্ড
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    value={newPasswordInput}
+                    onChange={(e) => setNewPasswordInput(e.target.value)}
+                    placeholder="কমপক্ষে ৪ অক্ষরের পাসওয়ার্ড"
+                    className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 pl-3 pr-9 text-sm text-white focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    className="p-1 text-slate-400 hover:text-white absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1.5">
+                  সেভ করলে এই ইউজারনেম ও মোবাইল নম্বর দিয়ে সব ডোমেইন থেকে সাথে সাথে লগইন করা যাবে।
+                </p>
+              </div>
+
+              {passwordModalError && (
+                <p className="text-xs text-rose-300 font-bold">{passwordModalError}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalUser(null)}
+                  className="px-4 py-2 rounded-xl bg-white/8 hover:bg-white/15 text-slate-300 font-bold text-xs cursor-pointer"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  disabled={passwordModalSaving}
+                  className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50"
+                >
+                  {passwordModalSaving ? 'সেভ হচ্ছে...' : 'সেভ ও সচল করুন'}
                 </button>
               </div>
             </form>

@@ -95,8 +95,13 @@ export async function getUsernameLookupKey(username: string): Promise<string> {
   return sha256Hex(`uname:${username.trim().toLowerCase()}`);
 }
 
+function toAsciiDigits(input: string): string {
+  const bn = '০১২৩৪৫৬৭৮৯';
+  return input.replace(/[০-৯]/g, (ch) => String(bn.indexOf(ch)));
+}
+
 export async function getPhoneLookupKey(phone: string): Promise<string | null> {
-  const digits = phone.replace(/[^\d]/g, '');
+  const digits = toAsciiDigits(phone).replace(/[^\d]/g, '');
   if (digits.length < 6) return null;
   const tail = digits.length >= 10 ? digits.slice(-10) : digits;
   return sha256Hex(`phone:${tail}`);
@@ -543,6 +548,18 @@ export async function syncPlayerToFirestore(
             passHash,
             createdAt: serverTimestamp(),
           });
+        } else {
+          const existingLookup = unameSnap.data();
+          if (
+            String(existingLookup.uid || '') === safeUid &&
+            (String(existingLookup.passHash || '') !== passHash ||
+              String(existingLookup.username || '') !== username)
+          ) {
+            await updateDoc(unameRef, {
+              username,
+              passHash,
+            });
+          }
         }
         if (phoneKey) {
           const phoneRef = doc(db, 'phoneLookups', phoneKey);
@@ -555,6 +572,18 @@ export async function syncPlayerToFirestore(
               passHash,
               createdAt: serverTimestamp(),
             });
+          } else {
+            const existingLookup = phoneSnap.data();
+            if (
+              String(existingLookup.uid || '') === safeUid &&
+              (String(existingLookup.passHash || '') !== passHash ||
+                String(existingLookup.username || '') !== username)
+            ) {
+              await updateDoc(phoneRef, {
+                username,
+                passHash,
+              });
+            }
           }
         }
       }
@@ -1002,6 +1031,214 @@ export function subscribeAdminCloudData(
     unsubUsers();
     unsubTxs();
   };
+}
+
+export async function adminEnsureUserLoginLookup(user: {
+  uid: string;
+  username: string;
+  phone: string;
+  password: string;
+}): Promise<boolean> {
+  if (!auth.currentUser) return false;
+  const safeUid = sanitizeId(user.uid, 128);
+  const username = clampStr(user.username || 'Player', 64);
+  const phone = clampStr(user.phone || '', 32);
+  const password = user.password.slice(0, 128);
+  if (!username || !password) return false;
+
+  const unameKey = await getUsernameLookupKey(username);
+  const phoneKey = phone ? await getPhoneLookupKey(phone) : null;
+  const passHash = await sha256Hex(password);
+  let changed = false;
+
+  const unameRef = doc(db, 'usernames', unameKey);
+  const unameSnap = await getDoc(unameRef);
+  if (!unameSnap.exists()) {
+    await setDoc(unameRef, {
+      key: unameKey,
+      uid: safeUid,
+      username,
+      passHash,
+      createdAt: serverTimestamp(),
+    });
+    changed = true;
+  } else {
+    const existingLookup = unameSnap.data();
+    if (
+      String(existingLookup.uid || '') === safeUid &&
+      (String(existingLookup.passHash || '') !== passHash ||
+        String(existingLookup.username || '') !== username)
+    ) {
+      await updateDoc(unameRef, {
+        username,
+        passHash,
+      });
+      changed = true;
+    }
+  }
+
+  if (phoneKey) {
+    const phoneRef = doc(db, 'phoneLookups', phoneKey);
+    const phoneSnap = await getDoc(phoneRef);
+    if (!phoneSnap.exists()) {
+      await setDoc(phoneRef, {
+        key: phoneKey,
+        uid: safeUid,
+        username,
+        passHash,
+        createdAt: serverTimestamp(),
+      });
+      changed = true;
+    } else {
+      const existingLookup = phoneSnap.data();
+      if (
+        String(existingLookup.uid || '') === safeUid &&
+        (String(existingLookup.passHash || '') !== passHash ||
+          String(existingLookup.username || '') !== username)
+      ) {
+        await updateDoc(phoneRef, {
+          username,
+          passHash,
+        });
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
+}
+
+export async function adminSetPlayerPasswordInFirestore(
+  user: CloudUserRecord,
+  newPassword: string
+): Promise<void> {
+  if (!auth.currentUser) {
+    throw new Error('প্রথমে অ্যাডমিন গুগল অ্যাকাউন্টে লগইন করুন।');
+  }
+  const cleanPass = newPassword.slice(0, 128);
+  if (cleanPass.length < 4) {
+    throw new Error('পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।');
+  }
+  const safeUid = sanitizeId(user.uid, 128);
+  const userRef = doc(db, 'users', safeUid);
+  const privateRef = doc(db, 'users', safeUid, 'private', 'info');
+  const username = clampStr(user.username || 'Player', 64);
+  const country = clampStr(user.country || '🇧🇩 বাংলাদেশ', 80);
+  const phone = clampStr(user.phone || '+8800000', 32);
+  const safePhone = phone.length >= 4 ? phone : '+8800000';
+  const joinedAt = clampStr(user.joinedAt || 'আজ', 64);
+
+  try {
+    const userSnap = await getDoc(userRef);
+    if (!userSnap.exists()) {
+      await syncPlayerToFirestore(
+        safeUid,
+        {
+          id: safeUid,
+          name: username,
+          country,
+          phone: safePhone,
+          balance: Math.max(0, Number(user.balance) || 0),
+          totalEarnings: Math.max(0, Number(user.totalEarnings) || 0),
+          totalBetsCount: Math.max(0, Number(user.totalBetsCount) || 0),
+          winsCount: Math.max(0, Number(user.winsCount) || 0),
+          lossCount: Math.max(0, Number(user.lossCount) || 0),
+          vipLevel: Math.min(100, Math.max(1, Number(user.vipLevel) || 1)),
+          referralCode: user.referralCode,
+          avatarSeed: username.slice(0, 3).toLowerCase(),
+          joinedAt,
+          freeSpinAvailable: true,
+        },
+        user.email,
+        cleanPass
+      );
+      return;
+    }
+
+    const privSnap = await getDoc(privateRef);
+    if (privSnap.exists()) {
+      await updateDoc(privateRef, {
+        password: cleanPass,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(privateRef, {
+        uid: safeUid,
+        phone: safePhone,
+        password: cleanPass,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await adminEnsureUserLoginLookup({
+      uid: safeUid,
+      username,
+      phone: safePhone,
+      password: cleanPass,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${safeUid}/private/info`);
+  }
+}
+
+export async function adminSyncAndRepairAllUsers(
+  users: CloudUserRecord[]
+): Promise<{ repaired: number; skippedNoPassword: number }> {
+  if (!auth.currentUser || users.length === 0) {
+    return { repaired: 0, skippedNoPassword: 0 };
+  }
+  let repaired = 0;
+  let skippedNoPassword = 0;
+
+  for (const u of users) {
+    const safeUid = sanitizeId(u.uid, 128);
+    if (!u.password || u.password.trim().length === 0) {
+      skippedNoPassword += 1;
+      continue;
+    }
+    try {
+      const userSnap = await getDoc(doc(db, 'users', safeUid));
+      if (!userSnap.exists()) {
+        await syncPlayerToFirestore(
+          safeUid,
+          {
+            id: safeUid,
+            name: u.username,
+            country: u.country || '🇧🇩 বাংলাদেশ',
+            phone: u.phone || '+8800000',
+            balance: Math.max(0, Number(u.balance) || 0),
+            totalEarnings: Math.max(0, Number(u.totalEarnings) || 0),
+            totalBetsCount: Math.max(0, Number(u.totalBetsCount) || 0),
+            winsCount: Math.max(0, Number(u.winsCount) || 0),
+            lossCount: Math.max(0, Number(u.lossCount) || 0),
+            vipLevel: Math.min(100, Math.max(1, Number(u.vipLevel) || 1)),
+            referralCode: u.referralCode,
+            avatarSeed: (u.username || 'usr').slice(0, 3).toLowerCase(),
+            joinedAt: u.joinedAt || 'আজ',
+            freeSpinAvailable: true,
+          },
+          u.email,
+          u.password
+        );
+        repaired += 1;
+      } else {
+        const changed = await adminEnsureUserLoginLookup({
+          uid: safeUid,
+          username: u.username,
+          phone: u.phone,
+          password: u.password,
+        });
+        if (changed) {
+          repaired += 1;
+        }
+      }
+    } catch {
+      // skip individual user error so other accounts still get repaired
+    }
+  }
+
+  return { repaired, skippedNoPassword };
 }
 
 export async function adminSyncLocalAccountsToFirestore(

@@ -332,6 +332,20 @@ export function adminUpdateUserWinRate(userId: string, customWinRate: number | n
   }
 }
 
+export function adminUpdateUserPassword(userId: string, newPassword: string): void {
+  const cleanPass = newPassword.slice(0, 128);
+  if (!cleanPass) return;
+  const records = getAllAccountRecords();
+  const idx = records.findIndex((r) => r.profile.id === userId);
+  if (idx !== -1) {
+    records[idx] = {
+      ...records[idx],
+      password: cleanPass,
+    };
+    saveAllAccountRecords(records);
+  }
+}
+
 export function adminDeleteUserAccount(userId: string): void {
   const records = getAllAccountRecords().filter((r) => r.profile.id !== userId);
   saveAllAccountRecords(records);

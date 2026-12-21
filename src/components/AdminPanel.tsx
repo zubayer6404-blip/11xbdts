@@ -59,6 +59,8 @@ import {
   adminDirectTransactionInFirestore,
   syncPlayerToFirestore,
   adminSyncLocalAccountsToFirestore,
+  adminSyncAndRepairAllUsers,
+  adminSetPlayerPasswordInFirestore,
   adminSyncLocalTicketsToFirestore,
   adminUpdateSupportTicketStatus,
   adminDeleteSupportTicket,
@@ -72,6 +74,7 @@ import {
   adminUpdateUserVipLevel,
   adminUpdateUserReferralCode,
   adminUpdateUserWinRate,
+  adminUpdateUserPassword,
   adminDeleteUserAccount,
   getStoredSupportTickets,
   saveSupportTicketsList,
@@ -196,7 +199,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [unauthorizedHost, setUnauthorizedHost] = useState<string>('');
   const [copiedHost, setCopiedHost] = useState(false);
+  const [syncingLogins, setSyncingLogins] = useState(false);
   const autoCloudSyncedRef = useRef(false);
+  const repairedUidsRef = useRef<Set<string>>(new Set());
 
   const [draftSettings, setDraftSettings] = useState<SiteSettings>(siteSettings);
   const [draftSecrets, setDraftSecrets] = useState<AdminSecretSettings>({
@@ -258,6 +263,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       (users) => {
         setCloudUsers(users);
         saveCachedAdminCloudUsers(users);
+        const candidates = users.filter(
+          (u) => u.password && u.password.trim().length > 0 && !repairedUidsRef.current.has(u.uid)
+        );
+        if (candidates.length > 0) {
+          candidates.forEach((u) => repairedUidsRef.current.add(u.uid));
+          void adminSyncAndRepairAllUsers(candidates).then(({ repaired }) => {
+            if (repaired > 0) {
+              setStatusMsg(
+                `${repaired} টি অ্যাকাউন্টের ক্লাউড লগইন ইনডেক্স স্বয়ংক্রিয়ভাবে সচল করা হয়েছে।`
+              );
+            }
+          });
+        }
       },
       (txs) => {
         setCloudTxs(txs);
@@ -367,15 +385,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleSyncLocal = async () => {
-    if (!isAdminVerified) return;
+    if (!isAdminVerified || syncingLogins) return;
+    setSyncingLogins(true);
     try {
       const localRecords = getAllRegisteredUsersForAdmin();
-      const count = await adminSyncLocalAccountsToFirestore(localRecords);
+      const localCount = await adminSyncLocalAccountsToFirestore(localRecords);
+      const mergeMap = new Map<string, CloudUserRecord>();
+      for (const lu of readLocalUsersAsAdminRecords()) mergeMap.set(lu.uid, lu);
+      for (const cu of cloudUsers) {
+        const existingLocal = mergeMap.get(cu.uid);
+        mergeMap.set(cu.uid, {
+          ...cu,
+          phone: cu.phone || existingLocal?.phone || '',
+          password: cu.password || existingLocal?.password,
+          referralCode: cu.referralCode || existingLocal?.referralCode,
+        });
+      }
+      const { repaired, skippedNoPassword } = await adminSyncAndRepairAllUsers(
+        Array.from(mergeMap.values())
+      );
       playSuccessSound();
-      setStatusMsg(`${count} টি লোকাল অ্যাকাউন্ট ক্লাউডে সিঙ্ক হয়েছে।`);
+      const parts = [`${localCount} টি লোকাল সিঙ্ক`];
+      if (repaired > 0) parts.push(`${repaired} টি লগইন ইনডেক্স ফিক্স`);
+      if (skippedNoPassword > 0) {
+        parts.push(`${skippedNoPassword} টি অ্যাকাউন্টে পাসওয়ার্ড সেট নেই`);
+      }
+      setStatusMsg(`সম্পন্ন: ${parts.join(', ')}।`);
     } catch (err) {
       playErrorSound();
       setStatusMsg(err instanceof Error ? err.message : 'সিঙ্ক ব্যর্থ হয়েছে।');
+    } finally {
+      setSyncingLogins(false);
     }
   };
 
@@ -602,6 +642,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     } catch (err) {
       playErrorSound();
       setStatusMsg(err instanceof Error ? err.message : 'জেতার হার আপডেট ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const handleResetUserPassword = async (
+    user: CloudUserRecord,
+    newPassword: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const cleanPass = newPassword.trim();
+    if (cleanPass.length < 4) {
+      return { ok: false, error: 'পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।' };
+    }
+    try {
+      await adminSetPlayerPasswordInFirestore(user, cleanPass);
+      adminUpdateUserPassword(user.uid, cleanPass);
+      updateCachedUserField(user.uid, (u) => ({ ...u, password: cleanPass }));
+      repairedUidsRef.current.add(user.uid);
+      refreshLocalUsers();
+      playSuccessSound();
+      setStatusMsg(
+        `"${user.username}" এর নতুন পাসওয়ার্ড ও ক্লাউড লগইন সফলভাবে আপডেট হয়েছে।`
+      );
+      return { ok: true };
+    } catch (err) {
+      playErrorSound();
+      const msg = err instanceof Error ? err.message : 'পাসওয়ার্ড আপডেট ব্যর্থ হয়েছে।';
+      setStatusMsg(msg);
+      return { ok: false, error: msg };
     }
   };
 
@@ -1438,6 +1505,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               onSaveReferral={handleSaveUserReferral}
               onSaveWinRate={handleSaveUserWinRate}
               onDeleteUser={handleDeleteUser}
+              onResetPassword={handleResetUserPassword}
+              onSyncAllLogins={handleSyncLocal}
+              syncingLogins={syncingLogins}
             />
           )}
 
