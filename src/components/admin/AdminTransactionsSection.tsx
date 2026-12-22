@@ -168,6 +168,124 @@ export const AdminTransactionsSection: React.FC<AdminTransactionsSectionProps> =
         </div>
       </div>
 
+      {/* Temporary Pending Deposit Requests Queue (above Direct Deposit form) */}
+      {isDeposit && pendingList.length > 0 && (
+        <div className="bg-[#111622] border border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3 shadow-lg shadow-amber-500/5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse" />
+              <h3 className="text-sm font-black text-amber-300">
+                নতুন ডিপোজিট রিকোয়েস্ট ({pendingList.length})
+              </h3>
+            </div>
+            <span className="text-[11px] font-bold text-slate-400">
+              সম্পন্ন বা বাতিল করলেই এখান থেকে সরে যাবে
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {pendingList.map((tx) => {
+              const usr = userMap.get(tx.userId);
+              const isProcessing = processingTxId === tx.id;
+              return (
+                <div
+                  key={tx.id}
+                  className="rounded-xl bg-[#0A0E17] border border-amber-500/25 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                >
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 flex-1 text-xs">
+                    <div>
+                      <div className="text-[10px] font-bold text-slate-400">ইউজার</div>
+                      <div className="font-black text-white truncate">
+                        {usr?.username || 'Player'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 font-mono truncate">
+                        ID: {tx.userId.slice(0, 12)}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] font-bold text-slate-400">টাকার পরিমাণ</div>
+                      <div className="text-base font-black text-emerald-400 tabular-nums">
+                        ৳{tx.amount.toLocaleString()}
+                      </div>
+                      <div className="text-[10px] text-slate-400 whitespace-nowrap">{tx.date}</div>
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] font-bold text-slate-400">মাধ্যম ও নম্বর</div>
+                      <div className="font-bold text-slate-200">{tx.method || 'বিকাশ'}</div>
+                      <div className="inline-flex items-center gap-1 max-w-full">
+                        <span className="font-mono font-bold text-white truncate">
+                          {tx.senderPhone || 'নম্বর নেই'}
+                        </span>
+                        {tx.senderPhone && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(`qph_${tx.id}`, tx.senderPhone || '')}
+                            className="p-0.5 rounded bg-white/8 hover:bg-white/15 text-slate-300 cursor-pointer shrink-0"
+                            title="নম্বর কপি"
+                          >
+                            {copiedKey === `qph_${tx.id}` ? (
+                              <Check className="w-3 h-3 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] font-bold text-slate-400">TrxID / বিবরণ</div>
+                      {tx.trxId ? (
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(`qtrx_${tx.id}`, tx.trxId || '')}
+                          className="mt-0.5 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/25 font-mono text-[11px] font-bold text-amber-200 inline-flex items-center gap-1 cursor-pointer max-w-full"
+                        >
+                          <span className="truncate">{tx.trxId}</span>
+                          {copiedKey === `qtrx_${tx.id}` ? (
+                            <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                          ) : (
+                            <Copy className="w-3 h-3 shrink-0" />
+                          )}
+                        </button>
+                      ) : (
+                        <div className="text-slate-400 font-bold mt-0.5">দেওয়া হয়নি</div>
+                      )}
+                      {tx.note && (
+                        <div className="text-[10px] text-slate-400 truncate mt-0.5">{tx.note}</div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isProcessing}
+                      onClick={() => onApproveTx(tx)}
+                      className="flex-1 lg:flex-none px-4 h-10 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>{isProcessing ? 'প্রসেস হচ্ছে...' : 'সম্পন্ন করুন'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isProcessing}
+                      onClick={() => onRejectTx(tx)}
+                      className="flex-1 lg:flex-none px-4 h-10 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-50 border border-rose-500/35 text-rose-300 font-black text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                      <span>বাতিল করুন</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Direct Deposit / Withdraw Without Request Card */}
       <form
         onSubmit={async (e) => {
