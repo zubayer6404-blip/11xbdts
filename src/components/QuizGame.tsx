@@ -18,6 +18,7 @@ import {
 import confetti from 'canvas-confetti';
 import { UserProfile, QuizQuestion } from '../types';
 import { INITIAL_QUIZ_QUESTIONS } from '../data/quizData';
+import { generateProceduralQuizBatch } from '../data/quizGenerator';
 import { playClickSound, playSuccessSound, playErrorSound } from '../utils/audio';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -42,8 +43,41 @@ const QUESTION_TIME_LIMIT = 5;
 const AUTO_ADVANCE_DELAY_MS = 1400;
 const LIVE_BATCH_SIZE = 6;
 const PREFETCH_THRESHOLD = 3;
-const MAX_TRACKED_HISTORY = 80;
+const MAX_TRACKED_HISTORY = 2500;
+const API_EXCLUDE_LIMIT = 120;
 const QUIZ_SEEN_TEXTS_KEY = '11xbdts_quiz_seen_texts_v2';
+const QUIZ_DEVICE_ID_KEY = '11xbdts_quiz_device_id_v1';
+
+function generateRandomHex(byteCount: number): string {
+  try {
+    if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+      const bytes = new Uint8Array(byteCount);
+      window.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {
+    // fallback below
+  }
+  let out = '';
+  for (let i = 0; i < byteCount * 2; i++) {
+    out += Math.floor(Math.random() * 16).toString(16);
+  }
+  return out;
+}
+
+function getOrCreateQuizDeviceId(): string {
+  try {
+    const existing = window.localStorage.getItem(QUIZ_DEVICE_ID_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,48}$/.test(existing)) {
+      return existing;
+    }
+    const created = `dev-${generateRandomHex(10)}`;
+    window.localStorage.setItem(QUIZ_DEVICE_ID_KEY, created);
+    return created;
+  } catch {
+    return `dev-${generateRandomHex(10)}`;
+  }
+}
 
 function getRandomInt(max: number): number {
   if (max <= 1) return 0;
@@ -121,11 +155,41 @@ function saveSeenTexts(category: string, texts: string[]): void {
   }
 }
 
-function buildOfflineBatch(pool: QuizQuestion[], excludeSet: Set<string>, size: number): QuizQuestion[] {
-  if (pool.length === 0) return [];
-  const unseen = pool.filter((q) => !excludeSet.has(normalizeQuestionText(q.question)));
-  const source = unseen.length >= Math.min(size, pool.length) ? unseen : pool;
-  return shuffleArray(source).slice(0, Math.min(size, source.length)).map(shuffleQuestionOptions);
+function buildOfflineBatch(
+  pool: QuizQuestion[],
+  category: string,
+  excludeSet: Set<string>,
+  size: number
+): QuizQuestion[] {
+  const unseenStatic = shuffleArray(
+    pool.filter((q) => !excludeSet.has(normalizeQuestionText(q.question)))
+  );
+
+  // Interleave fresh procedural questions with unseen static trivia so
+  // two devices opening at the exact same moment always see different questions,
+  // and once static trivia is exhausted, procedural questions continue forever.
+  const targetStaticCount = Math.min(unseenStatic.length, Math.max(1, Math.floor(size / 2)));
+  const pickedStatic = unseenStatic.slice(0, targetStaticCount).map(shuffleQuestionOptions);
+
+  const combinedExclude = new Set(excludeSet);
+  for (const q of pickedStatic) {
+    combinedExclude.add(normalizeQuestionText(q.question));
+  }
+
+  const proceduralNeeded = Math.max(0, size - pickedStatic.length);
+  const pickedProcedural = generateProceduralQuizBatch(category, proceduralNeeded, combinedExclude);
+
+  const result = [...pickedStatic, ...pickedProcedural];
+
+  // If procedural still fell short for any reason, top up with more unseen static items
+  if (result.length < size && unseenStatic.length > targetStaticCount) {
+    const extraStatic = unseenStatic
+      .slice(targetStaticCount, targetStaticCount + (size - result.length))
+      .map(shuffleQuestionOptions);
+    result.push(...extraStatic);
+  }
+
+  return shuffleArray(result);
 }
 
 export const QuizGame: React.FC<QuizGameProps> = ({
@@ -163,6 +227,15 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   const currentIndexRef = useRef(0);
   const seenHistoryRef = useRef<string[]>([]);
   const seenNormSetRef = useRef<Set<string>>(new Set());
+  const deviceIdRef = useRef<string>('');
+  const sessionNonceRef = useRef<string>('');
+
+  if (!deviceIdRef.current && typeof window !== 'undefined') {
+    deviceIdRef.current = getOrCreateQuizDeviceId();
+  }
+  if (!sessionNonceRef.current) {
+    sessionNonceRef.current = generateRandomHex(8);
+  }
 
   modeRef.current = mode;
   queueRef.current = questionQueue;
@@ -250,6 +323,34 @@ export const QuizGame: React.FC<QuizGameProps> = ({
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      let didTimeout = false;
+      const timeoutId = window.setTimeout(() => {
+        didTimeout = true;
+        controller.abort();
+      }, 6000);
+
+      const fallbackToOfflineBank = () => {
+        if (!isMountedRef.current) return;
+        setMode('offline');
+        modeRef.current = 'offline';
+        setLiveError(null);
+        const chosen = buildOfflineBatch(
+          poolQuestions,
+          initialCategory,
+          seenNormSetRef.current,
+          LIVE_BATCH_SIZE
+        );
+        if (chosen.length > 0) {
+          recordSeenQuestions(chosen);
+          setQuestionQueue((prev) => {
+            const updated = [...prev, ...chosen];
+            queueRef.current = updated;
+            return updated;
+          });
+        }
+        setIsLoadingBatch(false);
+        setTimeLeft(QUESTION_TIME_LIMIT);
+      };
 
       try {
         const response = await fetch('/api/quiz/generate', {
@@ -259,9 +360,17 @@ export const QuizGame: React.FC<QuizGameProps> = ({
           body: JSON.stringify({
             category: initialCategory,
             count: LIVE_BATCH_SIZE,
-            excludeQuestions: seenHistoryRef.current.slice(-MAX_TRACKED_HISTORY),
+            deviceId: deviceIdRef.current || getOrCreateQuizDeviceId(),
+            sessionNonce: sessionNonceRef.current || generateRandomHex(8),
+            excludeQuestions: seenHistoryRef.current.slice(-API_EXCLUDE_LIMIT),
           }),
         });
+
+        const contentType = response.headers.get('content-type') || '';
+        if (!contentType.includes('application/json') || response.status === 404 || response.status === 405) {
+          fallbackToOfflineBank();
+          return;
+        }
 
         const data = await response.json().catch(() => ({}));
         if (!response.ok) {
@@ -288,8 +397,17 @@ export const QuizGame: React.FC<QuizGameProps> = ({
           .filter((q) => !seenNormSetRef.current.has(normalizeQuestionText(q.question)))
           .map(shuffleQuestionOptions);
 
-        const toAppend =
-          uniqueIncoming.length > 0 ? uniqueIncoming : shuffleArray(incoming).map(shuffleQuestionOptions);
+        const toAppend = uniqueIncoming.slice();
+        if (toAppend.length < Math.min(3, LIVE_BATCH_SIZE)) {
+          const tempExclude = new Set(seenNormSetRef.current);
+          for (const q of toAppend) tempExclude.add(normalizeQuestionText(q.question));
+          const filler = generateProceduralQuizBatch(
+            initialCategory,
+            LIVE_BATCH_SIZE - toAppend.length,
+            tempExclude
+          );
+          toAppend.push(...filler);
+        }
 
         if (!isMountedRef.current || controller.signal.aborted) return;
 
@@ -303,24 +421,18 @@ export const QuizGame: React.FC<QuizGameProps> = ({
         // If user was waiting on an exhausted queue, release loading and restart timer cleanly
         setIsLoadingBatch(false);
         setTimeLeft(QUESTION_TIME_LIMIT);
-      } catch (err: unknown) {
-        if (controller.signal.aborted || !isMountedRef.current) return;
-        const msg =
-          err instanceof Error
-            ? err.message
-            : isEn
-              ? 'Failed to load live quiz questions.'
-              : 'লাইভ প্রশ্ন লোড করতে সমস্যা হয়েছে।';
-        setLiveError(msg);
-        setIsLoadingBatch(false);
+      } catch {
+        if (!isMountedRef.current || (controller.signal.aborted && !didTimeout)) return;
+        fallbackToOfflineBank();
       } finally {
+        window.clearTimeout(timeoutId);
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
         }
         prefetchInFlightRef.current = false;
       }
     },
-    [initialCategory, isEn, recordSeenQuestions]
+    [initialCategory, isEn, poolQuestions, recordSeenQuestions]
   );
 
   const ensureQueueHeadroom = useCallback(
@@ -333,6 +445,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
       } else if (remaining <= PREFETCH_THRESHOLD) {
         const moreOffline = buildOfflineBatch(
           poolQuestions,
+          initialCategory,
           seenNormSetRef.current,
           LIVE_BATCH_SIZE
         );
@@ -346,7 +459,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
         }
       }
     },
-    [fetchLiveBatch, poolQuestions, recordSeenQuestions]
+    [fetchLiveBatch, initialCategory, poolQuestions, recordSeenQuestions]
   );
 
   const handleFinishQuiz = useCallback(() => {
@@ -389,19 +502,27 @@ export const QuizGame: React.FC<QuizGameProps> = ({
               void fetchLiveBatch(true);
             }
           } else {
-            const fallbackMore = buildOfflineBatch(poolQuestions, new Set(), LIVE_BATCH_SIZE);
-            setQuestionQueue((prev) => {
-              const updated = [...prev, ...fallbackMore];
-              queueRef.current = updated;
-              return updated;
-            });
+            const fallbackMore = buildOfflineBatch(
+              poolQuestions,
+              initialCategory,
+              seenNormSetRef.current,
+              LIVE_BATCH_SIZE
+            );
+            if (fallbackMore.length > 0) {
+              recordSeenQuestions(fallbackMore);
+              setQuestionQueue((prev) => {
+                const updated = [...prev, ...fallbackMore];
+                queueRef.current = updated;
+                return updated;
+              });
+            }
           }
         } else {
           ensureQueueHeadroom(nextIdx);
         }
       }, AUTO_ADVANCE_DELAY_MS);
     },
-    [clearAutoAdvanceTimer, ensureQueueHeadroom, fetchLiveBatch, poolQuestions]
+    [clearAutoAdvanceTimer, ensureQueueHeadroom, fetchLiveBatch, initialCategory, poolQuestions, recordSeenQuestions]
   );
 
   // Reset timer cleanly when user logs in while waiting
@@ -453,6 +574,8 @@ export const QuizGame: React.FC<QuizGameProps> = ({
     const stored = loadSeenTexts(initialCategory);
     seenHistoryRef.current = stored;
     seenNormSetRef.current = new Set(stored.map(normalizeQuestionText));
+    deviceIdRef.current = getOrCreateQuizDeviceId();
+    sessionNonceRef.current = generateRandomHex(8);
 
     setMode('live');
     modeRef.current = 'live';
@@ -492,9 +615,12 @@ export const QuizGame: React.FC<QuizGameProps> = ({
     modeRef.current = 'offline';
     setLiveError(null);
 
-    const freshOffline = buildOfflineBatch(poolQuestions, seenNormSetRef.current, LIVE_BATCH_SIZE);
-    const chosen =
-      freshOffline.length > 0 ? freshOffline : buildOfflineBatch(poolQuestions, new Set(), LIVE_BATCH_SIZE);
+    const chosen = buildOfflineBatch(
+      poolQuestions,
+      initialCategory,
+      seenNormSetRef.current,
+      LIVE_BATCH_SIZE
+    );
     recordSeenQuestions(chosen);
 
     setQuestionQueue((prev) => {

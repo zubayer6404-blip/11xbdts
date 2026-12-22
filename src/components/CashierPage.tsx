@@ -438,22 +438,15 @@ export const CashierPage: React.FC<CashierPageProps> = ({
         </button>
       </div>
 
-      {/* Admin Custom Banner / Notice */}
-      {(activeBannerUrl || activeNoticeText) && (
+      {/* Admin Custom Banner */}
+      {activeBannerUrl && (
         <div className="bg-[#121826] border border-amber-500/25 rounded-2xl overflow-hidden shadow-md">
-          {activeBannerUrl && (
-            <img
-              src={activeBannerUrl}
-              alt={mode === 'deposit' ? 'Deposit banner' : 'Withdraw banner'}
-              referrerPolicy="no-referrer"
-              className="w-full max-h-44 object-cover border-b border-white/10"
-            />
-          )}
-          {activeNoticeText && (
-            <div className="px-4 py-3 text-xs font-bold text-amber-200 bg-amber-500/10">
-              {activeNoticeText}
-            </div>
-          )}
+          <img
+            src={activeBannerUrl}
+            alt={mode === 'deposit' ? 'Deposit banner' : 'Withdraw banner'}
+            referrerPolicy="no-referrer"
+            className="w-full max-h-44 object-cover"
+          />
         </div>
       )}
 
@@ -580,13 +573,15 @@ export const CashierPage: React.FC<CashierPageProps> = ({
 
             {/* Important Yellow/Amber Notice Box */}
             <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-4 py-3 text-xs text-amber-100 leading-relaxed space-y-1">
-              <p>
+              <p className="whitespace-pre-line">
                 <span className="font-black text-amber-300">
                   {isEn ? 'Important: ' : 'গুরুত্বপূর্ণ: '}
                 </span>
-                {isEn
-                  ? 'Carefully verify the payment number before sending money. After completing your payment, submit your transaction details below for verification.'
-                  : 'টাকা পাঠানোর আগে পেমেন্ট নাম্বারটি সতর্কতার সাথে যাচাই করুন। পেমেন্ট সম্পন্ন হবার পর, যাচাইকরণের জন্য নিচে আপনার লেনদেনের তথ্য জমা দিন।'}
+                {activeNoticeText
+                  ? activeNoticeText
+                  : isEn
+                    ? 'Carefully verify the payment number before sending money. After completing your payment, submit your transaction details below for verification.'
+                    : 'টাকা পাঠানোর আগে পেমেন্ট নাম্বারটি সতর্কতার সাথে যাচাই করুন। পেমেন্ট সম্পন্ন হবার পর, যাচাইকরণের জন্য নিচে আপনার লেনদেনের তথ্য জমা দিন।'}
               </p>
               <p className="font-semibold text-amber-200/90 tabular-nums">
                 {isEn
@@ -882,13 +877,15 @@ export const CashierPage: React.FC<CashierPageProps> = ({
           </div>
 
           {/* Important Notice Box */}
-          <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-4 py-3 text-xs text-amber-100 leading-relaxed">
+          <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-4 py-3 text-xs text-amber-100 leading-relaxed whitespace-pre-line">
             <span className="font-black text-amber-300">
               {isEn ? 'Important: ' : 'গুরুত্বপূর্ণ: '}
             </span>
-            {isEn
-              ? 'Withdrawals are processed manually. Please make sure your receiving number is accurate.'
-              : 'উত্তোলন (Withdrawal) ম্যানুয়ালি প্রসেস করা হয়। দয়া করে নিশ্চিত করুন যে আপনার রিসিভিং নাম্বারটি সঠিক আছে।'}
+            {activeNoticeText
+              ? activeNoticeText
+              : isEn
+                ? 'Withdrawals are processed manually. Please make sure your receiving number is accurate.'
+                : 'উত্তোলন (Withdrawal) ম্যানুয়ালি প্রসেস করা হয়। দয়া করে নিশ্চিত করুন যে আপনার রিসিভিং নাম্বারটি সঠিক আছে।'}
           </div>
 
           {feedback && (

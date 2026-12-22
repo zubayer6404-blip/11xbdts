@@ -49,7 +49,7 @@ import {
   AccountChannelType,
 } from '../../types';
 import { DEFAULT_SITE_LOGO_URL } from '../../utils/storage';
-import heroBannerImg from '../../assets/images/halal_play_hero_banner_1794072345567.jpg';
+import heroBannerImg from '../../assets/images/11xbdts_hero_banner.jpg';
 import { buildWhatsAppHref, compressImageFile } from './adminTypes';
 import { PaymentLogoBadge } from '../PaymentLogos';
 
@@ -639,7 +639,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             <div>২. আপনার তৈরি করা নতুন বটের চ্যাটে ঢুকে অবশ্যই একবার <strong>Start</strong> বাটনে চাপুন।</div>
             <div>৩. Telegram-এ <code className="text-amber-300 font-mono">@userinfobot</code> সার্চ করে <strong>Start</strong> চাপলে আপনার সংখ্যার <strong>Chat ID</strong> দেখাবে—সেটি কপি করুন।</div>
             <div>
-              ৪. AI Studio → <strong>Settings → Secrets</strong>-এ গিয়ে নিচের ২টি নামে মানগুলো সেভ করুন:
+              ৪. ২৪/৭ স্বয়ংক্রিয় নোটিফিকেশনের জন্য <strong>Cloudflare Pages → Settings → Environment variables</strong> (এবং AI Studio Secrets)-এ নিচের ২টি নামে মানগুলো সেভ করুন:
               <div className="flex flex-wrap gap-2 pt-1 font-mono text-[11px]">
                 <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-sky-200">
                   TELEGRAM_BOT_TOKEN
@@ -647,6 +647,9 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                 <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-sky-200">
                   TELEGRAM_CHAT_ID
                 </span>
+              </div>
+              <div className="text-[11px] text-emerald-300/90 mt-1">
+                ✓ এটি সেট করলে অ্যাডমিন প্যানেল বন্ধ থাকলেও ২৪ ঘণ্টা অটো টেলিগ্রাম অ্যালার্ট আসবে।
               </div>
             </div>
           </div>
@@ -775,7 +778,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                   setDraftSecrets((prev) => ({ ...prev, notifyNtfyTopic: e.target.value }));
                   if (ntfyFeedback) setNtfyFeedback(null);
                 }}
-                placeholder="xbdt-live-xxxxxxxx"
+                placeholder="11xbdts-live-xxxxxxxx"
                 className="flex-1 h-12 rounded-xl bg-[#090D15] border border-emerald-500/40 focus:border-emerald-400 px-4 font-mono text-sm font-bold text-white placeholder-slate-500 outline-none"
               />
               <button
@@ -843,7 +846,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
               </button>
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              ফ্রি ntfy.sh অ্যাকাউন্ট খুলে Account → Access tokens থেকে <code className="font-mono text-slate-200">tk_...</code> টোকেন এনে বসালে Cloudflare IP-এর ৪২৯ লিমিটে মেসেজ আর কখনো আটকাবে না।
+              ফ্রি ntfy.sh অ্যাকাউন্ট খুলে Account → Access tokens থেকে <code className="font-mono text-slate-200">tk_...</code> টোকেন এনে বসালে Cloudflare IP-এর ৪২৯ লিমিটে মেসেজ আর কখনো আটকাবে না। ২৪ ঘণ্টা অ্যাডমিন প্যানেল বন্ধ থাকলেও অটো পুশ পেতে Cloudflare Pages-এর <strong>Environment variables</strong>-এ <code className="font-mono text-emerald-300">NTFY_TOPIC</code> (এবং ঐচ্ছিক <code className="font-mono text-emerald-300">NTFY_TOKEN</code>) সেভ করে রাখুন।
             </p>
           </div>
 

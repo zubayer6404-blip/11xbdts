@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowRight, CheckCircle2 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
-import heroBannerImg from '../assets/images/halal_play_hero_banner_1794072345567.jpg';
+import heroBannerImg from '../assets/images/11xbdts_hero_banner.jpg';
 
 interface HeroBannerProps {
   onOpenRegister: () => void;

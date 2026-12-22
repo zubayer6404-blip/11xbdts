@@ -8,13 +8,28 @@ import {
   AffiliateRequestItem,
 } from '../types';
 
-const USER_KEY = 'halal_play_user_session_v3';
-const LEGACY_USER_KEY = 'probashi_bet_current_user_v2';
-const SAVED_LOGIN_KEY = 'halal_play_saved_login_v1';
-const ACCOUNTS_KEY = 'halal_play_accounts_v1';
-const TRANSACTIONS_KEY = 'halal_play_transactions_v3';
-const SOUND_KEY = 'probashi_bet_sound_v2';
+const USER_KEY = '11xbdts_user_session_v3';
+const SAVED_LOGIN_KEY = '11xbdts_saved_login_v1';
+const ACCOUNTS_KEY = '11xbdts_accounts_v1';
+const TRANSACTIONS_KEY = '11xbdts_transactions_v3';
+const SOUND_KEY = '11xbdts_sound_v2';
 const SITE_SETTINGS_KEY = '11xbdts_site_settings_v1';
+
+function readMigratedItem(primaryKey: string, legacyKey: string): string | null {
+  try {
+    const current = localStorage.getItem(primaryKey);
+    if (current !== null) return current;
+    const oldVal = localStorage.getItem(legacyKey);
+    if (oldVal !== null) {
+      localStorage.setItem(primaryKey, oldVal);
+      localStorage.removeItem(legacyKey);
+      return oldVal;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export const DEFAULT_SITE_LOGO_URL =
   '/assets/aistudio/Gemini_Generated_Image_e0eyp4e0eyp4e0ey_880c6e7e.png';
@@ -101,15 +116,11 @@ export const DEFAULT_BETTING_USER: UserProfile = {
   freeSpinAvailable: true,
 };
 
-export const DEFAULT_DEMO_USER = DEFAULT_BETTING_USER;
 export const INITIAL_TRANSACTIONS: Transaction[] = [];
 
 export function getStoredUser(): UserProfile | null {
   try {
-    if (localStorage.getItem(LEGACY_USER_KEY)) {
-      localStorage.removeItem(LEGACY_USER_KEY);
-    }
-    const raw = localStorage.getItem(USER_KEY);
+    const raw = readMigratedItem(USER_KEY, 'halal_play_user_session_v3');
     if (!raw) return null;
     return JSON.parse(raw);
   } catch {
@@ -119,12 +130,12 @@ export function getStoredUser(): UserProfile | null {
 
 export function saveUser(user: UserProfile | null): void {
   try {
-    localStorage.removeItem(LEGACY_USER_KEY);
     if (user) {
       localStorage.setItem(USER_KEY, JSON.stringify(user));
     } else {
       localStorage.removeItem(USER_KEY);
     }
+    localStorage.removeItem('halal_play_user_session_v3');
   } catch (e) {
     console.error('Failed to save user', e);
   }
@@ -132,7 +143,7 @@ export function saveUser(user: UserProfile | null): void {
 
 export function getStoredTransactions(): Transaction[] {
   try {
-    const raw = localStorage.getItem(TRANSACTIONS_KEY);
+    const raw = readMigratedItem(TRANSACTIONS_KEY, 'halal_play_transactions_v3');
     return raw ? JSON.parse(raw) : INITIAL_TRANSACTIONS;
   } catch {
     return INITIAL_TRANSACTIONS;
@@ -142,6 +153,7 @@ export function getStoredTransactions(): Transaction[] {
 export function saveTransactions(txs: Transaction[]): void {
   try {
     localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(txs));
+    localStorage.removeItem('halal_play_transactions_v3');
   } catch (e) {
     console.error('Failed to save txs', e);
   }
@@ -149,7 +161,7 @@ export function saveTransactions(txs: Transaction[]): void {
 
 export function getStoredSoundPreference(): boolean {
   try {
-    const raw = localStorage.getItem(SOUND_KEY);
+    const raw = readMigratedItem(SOUND_KEY, 'probashi_bet_sound_v2');
     return raw !== 'muted';
   } catch {
     return true;
@@ -166,7 +178,7 @@ export function saveSoundPreference(enabled: boolean): void {
 
 export function getSavedLoginCredentials(): SavedLoginCredentials | null {
   try {
-    const raw = localStorage.getItem(SAVED_LOGIN_KEY);
+    const raw = readMigratedItem(SAVED_LOGIN_KEY, 'halal_play_saved_login_v1');
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (
@@ -190,6 +202,7 @@ export function saveLoginCredentials(creds: SavedLoginCredentials | null): void 
     } else {
       localStorage.removeItem(SAVED_LOGIN_KEY);
     }
+    localStorage.removeItem('halal_play_saved_login_v1');
   } catch {
     // ignore
   }
@@ -197,7 +210,7 @@ export function saveLoginCredentials(creds: SavedLoginCredentials | null): void 
 
 function getAllAccountRecords(): StoredAccountRecord[] {
   try {
-    const raw = localStorage.getItem(ACCOUNTS_KEY);
+    const raw = readMigratedItem(ACCOUNTS_KEY, 'halal_play_accounts_v1');
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
@@ -207,6 +220,7 @@ function getAllAccountRecords(): StoredAccountRecord[] {
 function saveAllAccountRecords(records: StoredAccountRecord[]): void {
   try {
     localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(records));
+    localStorage.removeItem('halal_play_accounts_v1');
   } catch {
     // ignore
   }

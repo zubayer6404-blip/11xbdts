@@ -57,7 +57,7 @@ const RIGHT_BASE_X = W - RAIL - 48;
 const BASE_LEFT = RAIL + 56;
 const BASE_RIGHT = W - RAIL - 56;
 const TARGET_MATCH_SCORE = 29;
-const CARROM_CYCLE_STORAGE_KEY = 'probashi_carrom_cycle_v1';
+const CARROM_CYCLE_STORAGE_KEY = '11xbdts_carrom_cycle_v1';
 
 function getSeatTeam(seat: SeatKey): TeamKey {
   return seat === 'USER' || seat === 'PARTNER' ? 'USER' : 'OPP';

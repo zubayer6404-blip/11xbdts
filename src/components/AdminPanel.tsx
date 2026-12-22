@@ -218,8 +218,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const siteSettingsRef = useRef<SiteSettings>(siteSettings);
   const seenTxIdsRef = useRef<Set<string>>(new Set());
   const seenUserUidsRef = useRef<Set<string>>(new Set());
+  const seenTicketIdsRef = useRef<Set<string>>(new Set());
   const txSeededRef = useRef(false);
   const usersSeededRef = useRef(false);
+  const ticketsSeededRef = useRef(false);
 
   useEffect(() => {
     draftSecretsRef.current = draftSecrets;
@@ -367,6 +369,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       (tickets) => {
         setSupportTickets(tickets);
         saveCachedAdminSupportTickets(tickets);
+        if (!ticketsSeededRef.current) {
+          tickets.forEach((tk) => seenTicketIdsRef.current.add(tk.id));
+          ticketsSeededRef.current = true;
+        } else {
+          const sec = draftSecretsRef.current;
+          const st = siteSettingsRef.current;
+          const topic = (sec.notifyNtfyTopic || '').trim();
+          const canPushSupport =
+            st.notifyNtfyEnabled !== false &&
+            st.notifyOnSupport !== false &&
+            isValidNtfyTopic(topic);
+          tickets.forEach((tk) => {
+            if (seenTicketIdsRef.current.has(tk.id)) return;
+            seenTicketIdsRef.current.add(tk.id);
+            if (!canPushSupport) return;
+            void sendDirectNtfyPush({
+              topic,
+              server: sec.notifyNtfyServer,
+              accessToken: sec.notifyNtfyAccessToken,
+              title: `[${st.siteName || '11xbdts'}] New Support Message`,
+              body: `💬 নতুন সাপোর্ট মেসেজ (${st.siteName || '11xbdts'})\nইউজার: ${tk.username || 'অজানা'}\nবার্তা: ${tk.message}`,
+              priority: 'high',
+              tags: ['speech_balloon'],
+            });
+          });
+        }
       },
       (err) => setStatusMsg(err.message)
     );

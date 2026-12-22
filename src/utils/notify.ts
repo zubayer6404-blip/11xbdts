@@ -65,7 +65,7 @@ export function generateSecretNtfyTopic(): string {
   for (let i = 0; i < bytes.length; i += 1) {
     suffix += alphabet[bytes[i] % alphabet.length];
   }
-  return `xbdt-live-${suffix}`;
+  return `11xbdts-live-${suffix}`;
 }
 
 export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPayload): void {

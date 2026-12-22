@@ -111,6 +111,43 @@ function normalizeText(value: string): string {
   return value.toLowerCase().replace(/[\s\p{P}]+/gu, ' ').trim();
 }
 
+const RECENT_GLOBAL_TTL_MS = 5 * 60_000;
+const MAX_RECENT_GLOBAL_PER_CAT = 200;
+const recentGlobalQuizByCat = new Map<string, Array<{ text: string; norm: string; ts: number }>>();
+
+function getRecentGlobalQuestions(category: AllowedCategory): string[] {
+  const now = Date.now();
+  const keys = category === 'সব' ? Array.from(recentGlobalQuizByCat.keys()) : [category];
+  const collected: string[] = [];
+  for (const key of keys) {
+    const entries = recentGlobalQuizByCat.get(key);
+    if (!entries) continue;
+    const fresh = entries.filter((e) => now - e.ts < RECENT_GLOBAL_TTL_MS);
+    recentGlobalQuizByCat.set(key, fresh);
+    for (const e of fresh) collected.push(e.text);
+  }
+  return collected.slice(-120);
+}
+
+function recordRecentGlobalQuestions(category: AllowedCategory, questions: Array<{ category: string; question: string }>): void {
+  const now = Date.now();
+  for (const q of questions) {
+    const bucketKey = category === 'সব' ? q.category : category;
+    const existing = recentGlobalQuizByCat.get(bucketKey) || [];
+    const fresh = existing.filter((e) => now - e.ts < RECENT_GLOBAL_TTL_MS);
+    const norm = normalizeText(q.question);
+    if (!fresh.some((e) => e.norm === norm)) {
+      fresh.push({ text: q.question, norm, ts: now });
+    }
+    recentGlobalQuizByCat.set(bucketKey, fresh.slice(-MAX_RECENT_GLOBAL_PER_CAT));
+  }
+}
+
+function sanitizeClientToken(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+}
+
 const QUIZ_BATCH_SCHEMA = {
   type: 'array',
   items: {
@@ -186,16 +223,30 @@ const VALID_SPECIFIC_CATEGORIES = new Set<string>([
 async function generateQuizBatch(
   category: AllowedCategory,
   count: number,
-  excludeQuestions: string[]
+  excludeQuestions: string[],
+  deviceId = '',
+  sessionNonce = ''
 ) {
   const focusTopics = pickRandomSubtopics(category, 4);
   const nonce = crypto.randomBytes(6).toString('hex');
+  const angleSeed = crypto.randomInt(1000, 999999);
   const difficultyMix =
     crypto.randomInt(0, 2) === 0 ? 'mix of easy and medium' : 'mix of medium and slightly challenging';
 
+  const recentGlobal = getRecentGlobalQuestions(category);
+  const mergedExclude: string[] = [];
+  const seenEx = new Set<string>();
+  for (const rawQ of [...recentGlobal, ...excludeQuestions]) {
+    const norm = normalizeText(rawQ);
+    if (!norm || seenEx.has(norm)) continue;
+    seenEx.add(norm);
+    mergedExclude.push(rawQ);
+  }
+  const promptExclude = mergedExclude.slice(-140);
+
   const excludeBlock =
-    excludeQuestions.length > 0
-      ? `\nDO NOT repeat or closely paraphrase ANY of these already-used questions:\n${excludeQuestions
+    promptExclude.length > 0
+      ? `\nDO NOT repeat or closely paraphrase ANY of these already-used questions:\n${promptExclude
           .map((q, idx) => `${idx + 1}. ${q}`)
           .join('\n')}\n`
       : '';
@@ -206,8 +257,9 @@ async function generateQuizBatch(
       : `Every question MUST belong strictly to the category "${category}".`;
 
   const prompt = [
-    `Session nonce: ${nonce} (generate a completely fresh unique set, never clichés).`,
+    `Session nonce: ${nonce} | Device tag: ${deviceId || 'anon'} | Client session: ${sessionNonce || 'fresh'} | Diversity seed: ${angleSeed}.`,
     `Generate exactly ${count} unique, factually verified multiple-choice quiz questions.`,
+    `Multiple devices are playing simultaneously — pick obscure-but-fair, distinct angles so this device gets totally different questions from any other concurrent player.`,
     categoryInstruction,
     `Difficulty: ${difficultyMix}.`,
     `Prioritize variety from these specific subtopics: ${focusTopics.join(' | ')}.`,
@@ -240,7 +292,7 @@ async function generateQuizBatch(
     throw new Error('Model returned an invalid quiz format.');
   }
 
-  const excludedSet = new Set(excludeQuestions.map(normalizeText).filter(Boolean));
+  const excludedSet = new Set(mergedExclude.map(normalizeText).filter(Boolean));
   const seenInBatch = new Set<string>();
   const validQuestions = [];
 
@@ -410,23 +462,29 @@ app.post('/api/quiz/generate', async (req: Request, res: Response) => {
   const rawCount = Number(body.count);
   const count = Number.isFinite(rawCount) ? Math.min(10, Math.max(3, Math.trunc(rawCount))) : 6;
 
+  const deviceId = sanitizeClientToken(body.deviceId);
+  const sessionNonce = sanitizeClientToken(body.sessionNonce);
+
   const excludeQuestions = Array.isArray(body.excludeQuestions)
     ? body.excludeQuestions
         .filter((x: unknown): x is string => typeof x === 'string')
         .map((x: string) => x.trim().slice(0, 160))
         .filter(Boolean)
-        .slice(-80)
+        .slice(-120)
     : [];
 
   try {
-    let questions = await generateQuizBatch(category, count, excludeQuestions);
+    let questions = await generateQuizBatch(category, count, excludeQuestions, deviceId, sessionNonce);
 
     // Retry once if filtering left too few questions
     if (questions.length < Math.min(3, count)) {
-      const retryQuestions = await generateQuizBatch(category, count, [
-        ...excludeQuestions,
-        ...questions.map((q) => q.question),
-      ]);
+      const retryQuestions = await generateQuizBatch(
+        category,
+        count,
+        [...excludeQuestions, ...questions.map((q) => q.question)],
+        deviceId,
+        sessionNonce
+      );
       const existingNorms = new Set(questions.map((q) => normalizeText(q.question)));
       for (const rq of retryQuestions) {
         if (!existingNorms.has(normalizeText(rq.question))) {
@@ -443,6 +501,8 @@ app.post('/api/quiz/generate', async (req: Request, res: Response) => {
       });
       return;
     }
+
+    recordRecentGlobalQuestions(category, questions);
 
     res.json({
       questions,
