@@ -220,18 +220,6 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="absolute right-0 mt-2 w-40 rounded-xl bg-[#121826] border border-amber-500/35 shadow-2xl shadow-black/70 py-1.5 z-50 overflow-hidden">
                 <button
                   type="button"
-                  onClick={() => handleSelectLanguage('bn')}
-                  className={`w-full px-3.5 py-2.5 text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-colors ${
-                    lang === 'bn'
-                      ? 'bg-amber-500/15 text-amber-300'
-                      : 'text-slate-200 hover:bg-white/6'
-                  }`}
-                >
-                  <span>বাংলা (BN)</span>
-                  {lang === 'bn' && <Check className="w-3.5 h-3.5 text-amber-400" />}
-                </button>
-                <button
-                  type="button"
                   onClick={() => handleSelectLanguage('en')}
                   className={`w-full px-3.5 py-2.5 text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-colors ${
                     lang === 'en'
@@ -241,6 +229,18 @@ export const Header: React.FC<HeaderProps> = ({
                 >
                   <span>English (EN)</span>
                   {lang === 'en' && <Check className="w-3.5 h-3.5 text-amber-400" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectLanguage('bn')}
+                  className={`w-full px-3.5 py-2.5 text-left text-xs font-bold flex items-center justify-between cursor-pointer transition-colors ${
+                    lang === 'bn'
+                      ? 'bg-amber-500/15 text-amber-300'
+                      : 'text-slate-200 hover:bg-white/6'
+                  }`}
+                >
+                  <span>বাংলা (BN)</span>
+                  {lang === 'bn' && <Check className="w-3.5 h-3.5 text-amber-400" />}
                 </button>
               </div>
             )}

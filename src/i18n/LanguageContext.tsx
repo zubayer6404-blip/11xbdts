@@ -3,7 +3,8 @@ import { MiniGame } from '../types';
 
 export type AppLanguage = 'bn' | 'en';
 
-const LANG_STORAGE_KEY = '11xbdts_lang';
+const LANG_STORAGE_KEY = '11xbdts_lang_v2';
+const LEGACY_LANG_STORAGE_KEY = '11xbdts_lang';
 
 interface LanguageContextValue {
   lang: AppLanguage;
@@ -33,6 +34,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setLangState(next);
     try {
       localStorage.setItem(LANG_STORAGE_KEY, next);
+      localStorage.removeItem(LEGACY_LANG_STORAGE_KEY);
     } catch {
       // ignore
     }
