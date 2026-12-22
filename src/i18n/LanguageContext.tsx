@@ -13,19 +13,19 @@ interface LanguageContextValue {
 }
 
 const LanguageContext = createContext<LanguageContextValue>({
-  lang: 'bn',
+  lang: 'en',
   setLang: () => {},
   toggleLang: () => {},
-  isEn: false,
+  isEn: true,
 });
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<AppLanguage>(() => {
     try {
       const saved = localStorage.getItem(LANG_STORAGE_KEY);
-      return saved === 'en' ? 'en' : 'bn';
+      return saved === 'bn' ? 'bn' : 'en';
     } catch {
-      return 'bn';
+      return 'en';
     }
   });
 

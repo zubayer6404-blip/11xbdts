@@ -22,6 +22,8 @@ import {
   getStoredSiteSettings,
   saveSiteSettings,
   getEffectiveGames,
+  getLastSubmittedRequestAmount,
+  saveLastSubmittedRequestAmount,
 } from './utils/storage';
 import { auth } from './firebase';
 import {
@@ -590,6 +592,24 @@ export default function App() {
       };
     }
 
+    const cleanAmount = Math.round(amount * 100) / 100;
+    const prevDepositAmount =
+      transactions.find((t) => t.userId === curUser.id && t.type === 'DEPOSIT')?.amount ??
+      getLastSubmittedRequestAmount(curUser.id, 'DEPOSIT');
+    if (
+      prevDepositAmount !== null &&
+      Math.round(prevDepositAmount * 100) === Math.round(cleanAmount * 100)
+    ) {
+      const altA = Math.round(cleanAmount) + 1;
+      const altB = Math.round(cleanAmount) + 10;
+      return {
+        ok: false,
+        error: isEn
+          ? `You cannot send two consecutive deposit requests with the exact same amount (৳${Math.round(cleanAmount)}). Please try a different amount (e.g. ৳${altA} or ৳${altB}).`
+          : `পরপর দুইবার একই পরিমাণ (৳${Math.round(cleanAmount)}) ডিপোজিট রিকোয়েস্ট পাঠানো যাবে না! অনুগ্রহ করে ভিন্ন পরিমাণ (যেমন: ৳${altA} বা ৳${altB}) দিয়ে চেষ্টা করুন।`,
+      };
+    }
+
     const cleanTrxId = trxId.trim();
     if (cleanTrxId) {
       const isDuplicateTrx = transactions.some(
@@ -616,7 +636,7 @@ export default function App() {
         userId: curUser.id,
         type: 'DEPOSIT',
         title: isEn ? `${method} Deposit Request` : `${method} ডিপোজিট রিকোয়েস্ট`,
-        amount: Math.round(amount * 100) / 100,
+        amount: cleanAmount,
         method,
         senderPhone,
         ...(cleanTrxId ? { trxId: cleanTrxId } : {}),
@@ -627,6 +647,7 @@ export default function App() {
       if (!cloudRes.ok) {
         return { ok: false, error: cloudRes.error };
       }
+      saveLastSubmittedRequestAmount(curUser.id, 'DEPOSIT', cleanAmount);
       setTransactions((prev) => [newTx, ...prev]);
       sendAdminAlert(siteSettings, {
         type: 'DEPOSIT',
@@ -664,6 +685,22 @@ export default function App() {
     }
 
     const cleanAmount = Math.round(amount * 100) / 100;
+    const prevWithdrawAmount =
+      transactions.find((t) => t.userId === curUser.id && t.type === 'WITHDRAW')?.amount ??
+      getLastSubmittedRequestAmount(curUser.id, 'WITHDRAW');
+    if (
+      prevWithdrawAmount !== null &&
+      Math.round(prevWithdrawAmount * 100) === Math.round(cleanAmount * 100)
+    ) {
+      const altA = Math.round(cleanAmount) + 1;
+      const altB = Math.round(cleanAmount) + 10;
+      return {
+        ok: false,
+        error: isEn
+          ? `You cannot send two consecutive withdrawal requests with the exact same amount (৳${Math.round(cleanAmount)}). Please try a different amount (e.g. ৳${altA} or ৳${altB}).`
+          : `পরপর দুইবার একই পরিমাণ (৳${Math.round(cleanAmount)}) উইথড্র রিকোয়েস্ট পাঠানো যাবে না! অনুগ্রহ করে ভিন্ন পরিমাণ (যেমন: ৳${altA} বা ৳${altB}) দিয়ে চেষ্টা করুন।`,
+      };
+    }
     if (curUser.balance < cleanAmount) {
       return {
         ok: false,
@@ -707,6 +744,7 @@ export default function App() {
         };
       }
 
+      saveLastSubmittedRequestAmount(curUser.id, 'WITHDRAW', cleanAmount);
       setUser((prev) =>
         prev && prev.id === curUser.id ? { ...prev, balance: cloudRes.balance } : prev
       );

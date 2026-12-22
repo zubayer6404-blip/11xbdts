@@ -26,8 +26,9 @@ import {
   SavedAffiliateSubmission,
 } from '../utils/storage';
 import {
-  isUsernameTakenInFirestore,
+  checkUsernameAvailabilityInFirestore,
   lookupReferralCodeInFirestore,
+  normalizeRegistrationUsername,
   ReferralCodeLookupResult,
   registerPlayerInFirestore,
   submitAffiliateRequestToFirestore,
@@ -115,7 +116,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
   const [showNewAffForm, setShowNewAffForm] = useState(() => !getLastAffiliateSubmission());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const cleanUsername = username.trim();
+  const cleanUsername = normalizeRegistrationUsername(username);
   const localTaken = cleanUsername.length > 0 && isUsernameTaken(cleanUsername);
   const usernameTaken = localTaken || remoteTaken;
 
@@ -124,8 +125,8 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     if (cleanUsername.length < 3 || localTaken) return;
     let active = true;
     const timer = setTimeout(async () => {
-      const taken = await isUsernameTakenInFirestore(cleanUsername);
-      if (active) setRemoteTaken(taken);
+      const status = await checkUsernameAvailabilityInFirestore(cleanUsername);
+      if (active) setRemoteTaken(status === 'TAKEN');
     }, 350);
     return () => {
       active = false;
@@ -274,14 +275,24 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
     setSubmitting(true);
     try {
-      const takenRemote = await isUsernameTakenInFirestore(cleanUsername);
-      if (takenRemote) {
+      const availability = await checkUsernameAvailabilityInFirestore(cleanUsername);
+      if (availability === 'TAKEN') {
         setRemoteTaken(true);
         playErrorSound();
         setErrorMsg(
           isEn
             ? 'This username is already registered! Please choose another.'
             : 'এই নামটি ইতিমধ্যে রেজিস্ট্রেশন করা আছে! অন্য একটি নাম দিন।'
+        );
+        setSubmitting(false);
+        return;
+      }
+      if (availability === 'ERROR') {
+        playErrorSound();
+        setErrorMsg(
+          isEn
+            ? 'Could not verify username availability. Please check your connection and try again.'
+            : 'ইউজারনেমটি যাচাই করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
         );
         setSubmitting(false);
         return;
@@ -332,6 +343,15 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
       onRegisterSuccess(newUser, password, regResult.bonusTx);
     } catch (err) {
       playErrorSound();
+      if (err instanceof Error && err.message === 'USERNAME_TAKEN') {
+        setRemoteTaken(true);
+        setErrorMsg(
+          isEn
+            ? 'This username is already registered! Please choose another.'
+            : 'এই নামটি ইতিমধ্যে রেজিস্ট্রেশন করা আছে! অন্য একটি নাম দিন।'
+        );
+        return;
+      }
       setErrorMsg(
         err instanceof Error
           ? isEn

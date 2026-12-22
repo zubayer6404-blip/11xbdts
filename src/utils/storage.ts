@@ -269,11 +269,48 @@ export function findAccountRecord(identifier: string): StoredAccountRecord | nul
 }
 
 export function isUsernameTaken(username: string): boolean {
-  const clean = username.trim().toLowerCase();
+  const clean = username.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
   if (!clean) return false;
   if (clean === DEFAULT_BETTING_USER.name.trim().toLowerCase()) return true;
   const records = getAllAccountRecords();
-  return records.some((r) => r.profile.name.trim().toLowerCase() === clean);
+  return records.some(
+    (r) =>
+      r.profile.name.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().toLowerCase() ===
+      clean
+  );
+}
+
+const LAST_REQ_AMOUNT_KEY = '11xbdts_last_req_amount_v1';
+
+export function getLastSubmittedRequestAmount(
+  userId: string,
+  type: 'DEPOSIT' | 'WITHDRAW'
+): number | null {
+  try {
+    const raw = localStorage.getItem(LAST_REQ_AMOUNT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const val = Number(parsed?.[`${userId}:${type}`]);
+    return Number.isFinite(val) && val > 0 ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastSubmittedRequestAmount(
+  userId: string,
+  type: 'DEPOSIT' | 'WITHDRAW',
+  amount: number
+): void {
+  try {
+    const raw = localStorage.getItem(LAST_REQ_AMOUNT_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    const safeMap = parsed && typeof parsed === 'object' ? parsed : {};
+    safeMap[`${userId}:${type}`] = Math.round(amount * 100) / 100;
+    localStorage.setItem(LAST_REQ_AMOUNT_KEY, JSON.stringify(safeMap));
+  } catch {
+    // ignore
+  }
 }
 
 export function getAllRegisteredUsersForAdmin(): StoredAccountRecord[] {

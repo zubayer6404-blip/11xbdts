@@ -125,18 +125,29 @@ export interface CloudUserRecord {
   joinedAt: string;
 }
 
-export async function isUsernameTakenInFirestore(username: string): Promise<boolean> {
-  const clean = username.trim();
-  if (!clean) return false;
+export function normalizeRegistrationUsername(raw: string): string {
+  return raw.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+export async function checkUsernameAvailabilityInFirestore(
+  username: string
+): Promise<'AVAILABLE' | 'TAKEN' | 'ERROR'> {
+  const clean = normalizeRegistrationUsername(username);
+  if (!clean) return 'AVAILABLE';
   const key = await getUsernameLookupKey(clean);
   const path = `usernames/${key}`;
   try {
     const snap = await getDoc(doc(db, 'usernames', key));
-    return snap.exists();
+    return snap.exists() ? 'TAKEN' : 'AVAILABLE';
   } catch (error) {
     console.warn('Username lookup check error:', path, error);
-    return false;
+    return 'ERROR';
   }
+}
+
+export async function isUsernameTakenInFirestore(username: string): Promise<boolean> {
+  const status = await checkUsernameAvailabilityInFirestore(username);
+  return status === 'TAKEN';
 }
 
 export interface ReferralCodeLookupResult {
@@ -185,7 +196,7 @@ export async function registerPlayerInFirestore(
   referralBonusAmount = 0
 ): Promise<{ bonusApplied: number; bonusTx?: Transaction }> {
   const safeUid = sanitizeId(profile.id, 128);
-  const username = clampStr(profile.name || 'Player', 64);
+  const username = clampStr(normalizeRegistrationUsername(profile.name || 'Player'), 64);
   const country = clampStr(profile.country || '🇧🇩 বাংলাদেশ', 80);
   const phone = clampStr(profile.phone || '+88000000', 32);
   const joinedAt = clampStr(profile.joinedAt || 'আজ', 64);
@@ -258,44 +269,55 @@ export async function registerPlayerInFirestore(
     privatePayload.password = password.slice(0, 128);
   }
 
-  const batch = writeBatch(db);
-  batch.set(userRef, publicPayload);
-  batch.set(privateRef, privatePayload);
-  if (bonusTx && bonusTxId) {
-    batch.set(doc(db, 'transactions', bonusTxId), {
-      id: bonusTxId,
-      userId: safeUid,
-      type: 'BONUS',
-      title: bonusTx.title,
-      amount: cleanBonus,
-      status: 'COMPLETED',
-      date: joinedAt,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-  batch.set(unameRef, {
-    key: unameKey,
-    uid: safeUid,
-    username,
-    passHash,
-    createdAt: serverTimestamp(),
-  });
-
-  if (phoneKey) {
-    batch.set(doc(db, 'phoneLookups', phoneKey), {
-      key: phoneKey,
-      uid: safeUid,
-      username,
-      passHash,
-      createdAt: serverTimestamp(),
-    });
-  }
-
   try {
-    await batch.commit();
+    await runTransaction(db, async (trx) => {
+      const existingUname = await trx.get(unameRef);
+      if (existingUname.exists()) {
+        throw new Error('USERNAME_TAKEN');
+      }
+
+      trx.set(userRef, publicPayload);
+      trx.set(privateRef, privatePayload);
+      if (bonusTx && bonusTxId) {
+        trx.set(doc(db, 'transactions', bonusTxId), {
+          id: bonusTxId,
+          userId: safeUid,
+          type: 'BONUS',
+          title: bonusTx.title,
+          amount: cleanBonus,
+          status: 'COMPLETED',
+          date: joinedAt,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      trx.set(unameRef, {
+        key: unameKey,
+        uid: safeUid,
+        username,
+        passHash,
+        createdAt: serverTimestamp(),
+      });
+
+      if (phoneKey) {
+        const phoneRef = doc(db, 'phoneLookups', phoneKey);
+        const existingPhone = await trx.get(phoneRef);
+        if (!existingPhone.exists()) {
+          trx.set(phoneRef, {
+            key: phoneKey,
+            uid: safeUid,
+            username,
+            passHash,
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+    });
     return { bonusApplied: cleanBonus, bonusTx };
   } catch (error) {
+    if (error instanceof Error && error.message === 'USERNAME_TAKEN') {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.CREATE, `users/${safeUid}`);
   }
 }
@@ -772,7 +794,12 @@ export async function submitWithdrawalInFirestore(
   tx: Transaction
 ): Promise<
   | { ok: true; balance: number }
-  | { ok: false; reason: 'NOT_FOUND' | 'INSUFFICIENT' | 'INVALID_AMOUNT' | 'ERROR'; balance?: number; error?: string }
+  | {
+      ok: false;
+      reason: 'NOT_FOUND' | 'INSUFFICIENT' | 'INVALID_AMOUNT' | 'DUPLICATE_AMOUNT' | 'ERROR';
+      balance?: number;
+      error?: string;
+    }
 > {
   const safeUid = sanitizeId(playerUid, 128);
   const safeTxId = sanitizeId(tx.id, 64);
@@ -793,6 +820,30 @@ export async function submitWithdrawalInFirestore(
           reason: 'NOT_FOUND' as const,
           error: 'ক্লাউডে ইউজার অ্যাকাউন্ট পাওয়া যায়নি।',
         };
+      }
+
+      const prevRecentIds: string[] = Array.isArray(userSnap.data().recentTxIds)
+        ? (userSnap.data().recentTxIds as unknown[])
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .slice(0, 12)
+        : [];
+      for (const prevId of prevRecentIds) {
+        if (!prevId.startsWith('wd_')) continue;
+        const prevTxSnap = await trx.get(doc(db, 'transactions', sanitizeId(prevId, 64)));
+        if (prevTxSnap.exists()) {
+          const prevData = prevTxSnap.data();
+          if (String(prevData.type || '') === 'WITHDRAW') {
+            const prevAmount = Math.round(Number(prevData.amount || 0) * 100);
+            if (prevAmount === Math.round(cleanAmount * 100)) {
+              return {
+                ok: false as const,
+                reason: 'DUPLICATE_AMOUNT' as const,
+                error: `পরপর দুইবার একই পরিমাণ (৳${Math.round(cleanAmount)}) উইথড্র রিকোয়েস্ট পাঠানো যাবে না! অনুগ্রহ করে ভিন্ন পরিমাণ দিয়ে চেষ্টা করুন।`,
+              };
+            }
+            break;
+          }
+        }
       }
 
       const prevBalance = Number(userSnap.data().balance || 0);

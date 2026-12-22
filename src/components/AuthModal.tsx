@@ -7,13 +7,15 @@ import {
   saveLoginCredentials,
   findAccountRecord,
   registerAccountRecord,
+  isUsernameTaken,
   promptBrowserSaveAccount,
 } from '../utils/storage';
 import {
   loginPlayerFromFirestore,
   fetchPlayerProfileFromFirestore,
   registerPlayerInFirestore,
-  isUsernameTakenInFirestore,
+  checkUsernameAvailabilityInFirestore,
+  normalizeRegistrationUsername,
 } from '../services/firestoreSync';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -103,12 +105,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setErrorMsg('');
 
     if (mode === 'register') {
-      if (!name.trim() || name.trim().length < 3) {
+      const cleanName = normalizeRegistrationUsername(name);
+      if (!cleanName || cleanName.length < 3) {
         playErrorSound();
         setErrorMsg(
           isEn
             ? 'Please enter a name of at least 3 characters.'
             : 'দয়া করে কমপক্ষে ৩ অক্ষরের আপনার নাম লিখুন।'
+        );
+        return;
+      }
+      if (isUsernameTaken(cleanName)) {
+        playErrorSound();
+        setErrorMsg(
+          isEn
+            ? 'This name is already registered! Please choose another.'
+            : 'এই নামটি ইতিমধ্যে রেজিস্ট্রেশন করা আছে! অন্য একটি নাম দিন।'
         );
         return;
       }
@@ -133,8 +145,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       setLoading(true);
       try {
-        const taken = await isUsernameTakenInFirestore(name.trim());
-        if (taken) {
+        const availability = await checkUsernameAvailabilityInFirestore(cleanName);
+        if (availability === 'TAKEN') {
           playErrorSound();
           setErrorMsg(
             isEn
@@ -144,10 +156,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           setLoading(false);
           return;
         }
+        if (availability === 'ERROR') {
+          playErrorSound();
+          setErrorMsg(
+            isEn
+              ? 'Could not verify username availability. Please check your connection and try again.'
+              : 'ইউজারনেমটি যাচাই করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
+          );
+          setLoading(false);
+          return;
+        }
 
         const newUser: UserProfile = {
           id: 'usr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-          name: name.trim(),
+          name: cleanName,
           country: `${selectedCountryObj.flag} ${isEn ? selectedCountryObj.nameEn : selectedCountryObj.name}`,
           phone: `${selectedCountryObj.code} ${phone.trim()}`,
           balance: 0,
@@ -157,7 +179,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           lossCount: 0,
           vipLevel: 1,
           freeSpinAvailable: true,
-          avatarSeed: name.slice(0, 3).toLowerCase(),
+          avatarSeed: cleanName.slice(0, 3).toLowerCase(),
           joinedAt: isEn ? 'Today' : 'আজ',
         };
         await registerPlayerInFirestore(newUser, password);
@@ -165,13 +187,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         playSuccessSound();
         onLoginSuccess(newUser, true);
         onClose();
-      } catch {
+      } catch (err) {
         playErrorSound();
-        setErrorMsg(
-          isEn
-            ? 'Could not create account. Please try again.'
-            : 'অ্যাকাউন্ট তৈরি করতে সমস্যা হয়েছে! আবার চেষ্টা করুন।'
-        );
+        if (err instanceof Error && err.message === 'USERNAME_TAKEN') {
+          setErrorMsg(
+            isEn
+              ? 'This name is already registered! Please choose another.'
+              : 'এই নামটি ইতিমধ্যে রেজিস্ট্রেশন করা আছে! অন্য একটি নাম দিন।'
+          );
+        } else {
+          setErrorMsg(
+            isEn
+              ? 'Could not create account. Please try again.'
+              : 'অ্যাকাউন্ট তৈরি করতে সমস্যা হয়েছে! আবার চেষ্টা করুন।'
+          );
+        }
       } finally {
         setLoading(false);
       }

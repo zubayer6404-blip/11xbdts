@@ -11,9 +11,9 @@ interface ErrorBoundaryState {
 
 function isEnglishMode(): boolean {
   try {
-    return localStorage.getItem('11xbdts_lang') === 'en';
+    return localStorage.getItem('11xbdts_lang') !== 'bn';
   } catch {
-    return false;
+    return true;
   }
 }
 

@@ -8,6 +8,8 @@ import {
   ClipboardPaste,
   Landmark,
   RefreshCw,
+  Clock,
+  X,
 } from 'lucide-react';
 import { PaymentMethod, Transaction, UserProfile, SiteSettings } from '../types';
 import { playClickSound, playSuccessSound, playErrorSound } from '../utils/audio';
@@ -145,12 +147,35 @@ export const CashierPage: React.FC<CashierPageProps> = ({
   const submittingRef = useRef<boolean>(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [successPopup, setSuccessPopup] = useState<{
+    mode: 'deposit' | 'withdraw';
+    amount: number;
+    methodLabel: string;
+    phone: string;
+    trxId?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!activeMethods.some((m) => m.id === method)) {
       setMethod(preferredDefault);
     }
   }, [siteSettings]);
+
+  useEffect(() => {
+    setSuccessPopup(null);
+    setFeedback(null);
+  }, [mode]);
+
+  useEffect(() => {
+    if (!successPopup) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSuccessPopup(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [successPopup]);
 
   const selectedMethodObj = activeMethods.find((m) => m.id === method) || activeMethods[0];
   const selectedMethodLabel = isEn ? selectedMethodObj.labelEn : selectedMethodObj.id;
@@ -335,11 +360,13 @@ export const CashierPage: React.FC<CashierPageProps> = ({
         const res = await onDepositSubmit(numAmount, method, cleanPhone, cleanTrxId);
         if (res.ok) {
           playSuccessSound();
-          setFeedback({
-            type: 'ok',
-            text: isEn
-              ? `৳${numAmount} deposit request${cleanTrxId ? ` (TrxID: ${cleanTrxId})` : ''} submitted! Balance will be added after verification.`
-              : `৳${numAmount} ডিপোজিট রিকোয়েস্ট${cleanTrxId ? ` (TrxID: ${cleanTrxId})` : ''} পাঠানো হয়েছে! অ্যাডমিন যাচাই করে ব্যালেন্স যুক্ত করবেন।`,
+          setFeedback(null);
+          setSuccessPopup({
+            mode: 'deposit',
+            amount: numAmount,
+            methodLabel: selectedMethodLabel,
+            phone: cleanPhone,
+            trxId: cleanTrxId || undefined,
           });
           setAmount('');
           setPhone('');
@@ -355,11 +382,12 @@ export const CashierPage: React.FC<CashierPageProps> = ({
         const res = await onWithdrawSubmit(numAmount, method, cleanPhone);
         if (res.ok) {
           playSuccessSound();
-          setFeedback({
-            type: 'ok',
-            text: isEn
-              ? `৳${numAmount} withdrawal request submitted successfully!`
-              : `৳${numAmount} উইথড্র আবেদন সফলভাবে জমা হয়েছে!`,
+          setFeedback(null);
+          setSuccessPopup({
+            mode: 'withdraw',
+            amount: numAmount,
+            methodLabel: selectedMethodLabel,
+            phone: cleanPhone,
           });
           setAmount('');
           setPhone('');
@@ -923,6 +951,124 @@ export const CashierPage: React.FC<CashierPageProps> = ({
                   : 'উইথড্র আবেদন জমা দিন'}
           </button>
         </form>
+      )}
+
+      {/* Deposit / Withdraw Request Confirmation Popup */}
+      {successPopup && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cashier-success-title"
+          onClick={() => setSuccessPopup(null)}
+        >
+          <div
+            className="relative w-full max-w-md rounded-2xl border border-emerald-400/35 bg-[#121826] shadow-2xl shadow-black/70 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-1.5 w-full bg-gradient-to-r from-emerald-400 via-amber-400 to-emerald-500" />
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setSuccessPopup(null);
+              }}
+              aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
+              className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="p-6 text-center space-y-4">
+              <div className="mx-auto w-16 h-16 rounded-full bg-emerald-500/15 border-2 border-emerald-400/50 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                <CheckCircle2 className="w-9 h-9 text-emerald-400" />
+              </div>
+
+              <div className="space-y-1.5">
+                <h2
+                  id="cashier-success-title"
+                  className="text-xl font-black text-white tracking-tight"
+                >
+                  {successPopup.mode === 'deposit'
+                    ? isEn
+                      ? 'Deposit Request Submitted!'
+                      : 'ডিপোজিট রিকোয়েস্ট জমা হয়েছে!'
+                    : isEn
+                      ? 'Withdrawal Request Submitted!'
+                      : 'উইথড্র আবেদন জমা হয়েছে!'}
+                </h2>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  {successPopup.mode === 'deposit'
+                    ? isEn
+                      ? 'Your deposit request has been received. After quick verification, the money will be credited to your account shortly.'
+                      : 'আপনার ডিপোজিট রিকোয়েস্ট সফলভাবে গ্রহণ করা হয়েছে। যাচাই সম্পন্ন হলে কিছুক্ষণের মধ্যেই টাকা আপনার অ্যাকাউন্টে জমা হয়ে যাবে।'
+                    : isEn
+                      ? 'Your withdrawal request has been received. After quick verification, the money will be sent to your number shortly.'
+                      : 'আপনার উইথড্র আবেদন সফলভাবে গ্রহণ করা হয়েছে। যাচাই সম্পন্ন হলে কিছুক্ষণের মধ্যেই টাকা আপনার নম্বরে পাঠিয়ে দেওয়া হবে।'}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#0A0E17] border border-white/10 p-3.5 text-xs space-y-2 text-left">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 font-semibold">
+                    {isEn ? 'Amount' : 'টাকার পরিমাণ'}
+                  </span>
+                  <span className="text-amber-300 font-black text-sm tabular-nums">
+                    ৳{successPopup.amount}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 font-semibold">
+                    {isEn ? 'Method' : 'পেমেন্ট মেথড'}
+                  </span>
+                  <span className="text-white font-bold">{successPopup.methodLabel}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 font-semibold">
+                    {successPopup.mode === 'deposit'
+                      ? isEn
+                        ? 'Sender Number'
+                        : 'প্রেরক নম্বর'
+                      : isEn
+                        ? 'Receiving Number'
+                        : 'রিসিভিং নম্বর'}
+                  </span>
+                  <span className="text-slate-100 font-mono font-bold tabular-nums">
+                    {successPopup.phone}
+                  </span>
+                </div>
+                {successPopup.trxId && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400 font-semibold">TrxID</span>
+                    <span className="text-emerald-300 font-mono font-bold break-all text-right">
+                      {successPopup.trxId}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-[11px] font-bold text-amber-200">
+                <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>
+                  {isEn
+                    ? 'Please wait a few moments — thank you for your patience!'
+                    : 'অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করুন — সাথে থাকার জন্য ধন্যবাদ!'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSuccessPopup(null);
+                }}
+                className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-105 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/20 cursor-pointer transition-all"
+              >
+                {isEn ? 'OK, Got It' : 'ঠিক আছে'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
