@@ -68,6 +68,30 @@ export function generateSecretNtfyTopic(): string {
   return `11xbdts-live-${suffix}`;
 }
 
+const STARTER_NTFY_TOPIC_KEY = '11xbdts_ntfy_starter_topic_v1';
+
+export function getOrCreateStarterNtfyTopic(): string {
+  try {
+    const existing = window.localStorage.getItem(STARTER_NTFY_TOPIC_KEY);
+    if (existing && isValidNtfyTopic(existing)) {
+      return existing.trim();
+    }
+    const created = generateSecretNtfyTopic();
+    window.localStorage.setItem(STARTER_NTFY_TOPIC_KEY, created);
+    return created;
+  } catch {
+    return generateSecretNtfyTopic();
+  }
+}
+
+export function clearStarterNtfyTopic(): void {
+  try {
+    window.localStorage.removeItem(STARTER_NTFY_TOPIC_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPayload): void {
   try {
     if (payload.type === 'DEPOSIT' && siteSettings.notifyOnDeposit === false) return;

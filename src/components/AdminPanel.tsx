@@ -68,7 +68,12 @@ import {
   adminSaveSiteSettingsToFirestore,
   fetchPlayerProfileFromFirestore,
 } from '../services/firestoreSync';
-import { isValidNtfyTopic, sendDirectNtfyPush } from '../utils/notify';
+import {
+  clearStarterNtfyTopic,
+  getOrCreateStarterNtfyTopic,
+  isValidNtfyTopic,
+  sendDirectNtfyPush,
+} from '../utils/notify';
 import {
   getAllRegisteredUsersForAdmin,
   adminUpdateUserBalance,
@@ -413,7 +418,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       (err) => setStatusMsg(err.message)
     );
 
-    adminLoadSecretsFromFirestore().then((sec) => setDraftSecrets(sec));
+    adminLoadSecretsFromFirestore().then((sec) => {
+      const savedTopic = (sec.notifyNtfyTopic || '').trim();
+      setDraftSecrets((prev) => ({
+        ...sec,
+        notifyNtfyTopic:
+          savedTopic || prev.notifyNtfyTopic?.trim() || getOrCreateStarterNtfyTopic(),
+      }));
+    });
 
     if (!autoCloudSyncedRef.current) {
       autoCloudSyncedRef.current = true;
@@ -1054,10 +1066,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         ...siteSettings,
         notifyNtfyEnabled: draftSettings.notifyNtfyEnabled !== false,
       };
-      await adminSaveSecretsToFirestore(draftSecrets);
+      const cleanedSecrets: AdminSecretSettings = {
+        ...draftSecrets,
+        notifyNtfyTopic: (draftSecrets.notifyNtfyTopic || '').trim(),
+      };
+      await adminSaveSecretsToFirestore(cleanedSecrets);
       await adminSaveSiteSettingsToFirestore(nextSettings);
+      if (cleanedSecrets.notifyNtfyTopic) {
+        clearStarterNtfyTopic();
+      }
       saveSiteSettings(nextSettings);
       onUpdateSiteSettings(nextSettings);
+      setDraftSecrets(cleanedSecrets);
       setDraftSettings((prev) => ({
         ...prev,
         notifyNtfyEnabled: nextSettings.notifyNtfyEnabled,

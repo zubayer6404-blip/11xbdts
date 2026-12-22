@@ -38,7 +38,9 @@ import {
   sendAdminTestAlert,
   sendNtfyTestAlert,
   generateSecretNtfyTopic,
+  getOrCreateStarterNtfyTopic,
   isValidNtfyTopic,
+  normalizeNtfyServerUrl,
   NotifyStatusResponse,
 } from '../../utils/notify';
 import { DEFAULT_TRUST_TICKER_BN } from '../LiveTicker';
@@ -158,6 +160,17 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    setDraftSecrets((prev) => {
+      if ((prev.notifyNtfyTopic || '').trim()) return prev;
+      return {
+        ...prev,
+        notifyNtfyTopic: getOrCreateStarterNtfyTopic(),
+        notifyNtfyServer: prev.notifyNtfyServer?.trim() || 'https://ntfy.sh',
+      };
+    });
   }, []);
 
   const handleGenerateNtfyTopic = () => {
@@ -798,6 +811,27 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             <p className="text-[11px] sm:text-xs text-slate-400 leading-relaxed">
               আপনি ও আপনার টিমের ২–৩ জন সবার ফোনে <strong className="text-slate-200">ntfy</strong> অ্যাপ ইনস্টল করে ঠিক এই একই টপিক নামটি Subscribe করলেই সবার ফোনে একসাথে কপি বাটনসহ নোটিফিকেশন যাবে।
             </p>
+            {isValidNtfyTopic(draftSecrets.notifyNtfyTopic) && (
+              <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-100 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    ১. উপরের নামটি কপি করে ফোনের <strong>ntfy</strong> অ্যাপে (<strong>+</strong> চেপে) পেস্ট করুন → <strong>সেভ করুন</strong> → <strong>টেস্ট পাঠান</strong>।
+                  </span>
+                  <a
+                    href={`${normalizeNtfyServerUrl(draftSecrets.notifyNtfyServer)}/${encodeURIComponent((draftSecrets.notifyNtfyTopic || '').trim())}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-mono font-bold text-amber-300 hover:underline whitespace-nowrap"
+                  >
+                    লিংক খুলে চেক করুন ↗
+                  </a>
+                </div>
+                <div className="text-amber-200/90">
+                  ২. অ্যাডমিন প্যানেল বন্ধ থাকলেও ২৪ ঘণ্টা অ্যালার্ট পেতে ঠিক এই একই নাম{' '}
+                  <code className="font-mono font-bold text-white">NTFY_TOPIC</code> হিসেবে Cloudflare Pages-এর Environment variables-এ দিন।
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Server URL */}
