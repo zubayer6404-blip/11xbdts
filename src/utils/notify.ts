@@ -115,9 +115,28 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
         },
         event: payload,
       }),
-    }).catch(() => {
-      // Never block user flows if notification delivery fails
-    });
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          console.warn(`[notify] /api/notify failed (${res.status}). Check Cloudflare Pages Functions deployment and env vars.`);
+          return;
+        }
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) {
+          console.warn('[notify] /api/notify returned non-JSON (static deploy without functions/).');
+          return;
+        }
+        const data = (await res.json()) as {
+          ntfy?: NotifyChannelResult;
+          telegram?: NotifyChannelResult;
+        };
+        if (ntfyEnabled && data.ntfy && !data.ntfy.ok) {
+          console.warn('[notify] ntfy alert not delivered:', data.ntfy.error || 'skipped');
+        }
+      })
+      .catch(() => {
+        // Never block user flows if notification delivery fails
+      });
   } catch {
     // Non-blocking
   }
@@ -145,7 +164,12 @@ export async function sendDirectNtfyPush(params: {
   try {
     const headers: Record<string, string> = {
       'Content-Type': 'text/plain; charset=utf-8',
-      Title: params.title.replace(/[^\x20-\x7E]/g, '').trim() || 'Admin Alert',
+      Title:
+        params.title
+          .replace(/৳/g, 'BDT ')
+          .replace(/[^\x20-\x7E]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim() || 'Admin Alert',
       Priority: params.priority || 'high',
       Tags: (params.tags || ['bell']).join(','),
     };

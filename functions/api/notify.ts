@@ -82,6 +82,7 @@ export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<R
   const message = safeClip(ev.message, 400);
   const rawAmount = Number(ev.amount);
   const amountText = Number.isFinite(rawAmount) && rawAmount >= 0 ? `৳${rawAmount.toFixed(0)}` : '';
+  const amountTitle = Number.isFinite(rawAmount) && rawAmount >= 0 ? `BDT ${rawAmount.toFixed(0)}` : '';
   const timeText = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
 
   let titleAscii = `[${siteName}] Alert`;
@@ -90,7 +91,7 @@ export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<R
   let priority: 'default' | 'high' | 'urgent' = 'high';
 
   if (type === 'DEPOSIT') {
-    titleAscii = `[${siteName}] New Deposit ${amountText}`.trim();
+    titleAscii = `[${siteName}] New Deposit ${amountTitle}`.trim();
     tags = ['moneybag', 'arrow_down'];
     bodyLines = [
       `💰 নতুন ডিপোজিট রিকোয়েস্ট (${siteName})`,
@@ -102,7 +103,7 @@ export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<R
       `সময়: ${timeText}`,
     ];
   } else if (type === 'WITHDRAW') {
-    titleAscii = `[${siteName}] New Withdraw ${amountText}`.trim();
+    titleAscii = `[${siteName}] New Withdraw ${amountTitle}`.trim();
     tags = ['warning', 'money_with_wings'];
     priority = 'urgent';
     bodyLines = [

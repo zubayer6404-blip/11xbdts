@@ -744,7 +744,7 @@ app.post('/api/notify', async (req: Request, res: Response) => {
   let priority: 'default' | 'high' | 'urgent' = 'high';
 
   if (type === 'DEPOSIT') {
-    titleAscii = `[${siteName}] New Deposit ${amountText}`.trim();
+    titleAscii = `[${siteName}] New Deposit ${amountText.replace(/৳/g, 'BDT ')}`.trim();
     tags = ['moneybag', 'arrow_down'];
     bodyLines = [
       `💰 নতুন ডিপোজিট রিকোয়েস্ট (${siteName})`,
@@ -756,7 +756,7 @@ app.post('/api/notify', async (req: Request, res: Response) => {
       `সময়: ${timeText}`,
     ];
   } else if (type === 'WITHDRAW') {
-    titleAscii = `[${siteName}] New Withdraw ${amountText}`.trim();
+    titleAscii = `[${siteName}] New Withdraw ${amountText.replace(/৳/g, 'BDT ')}`.trim();
     tags = ['warning', 'money_with_wings'];
     priority = 'urgent';
     bodyLines = [
