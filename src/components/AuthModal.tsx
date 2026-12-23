@@ -115,15 +115,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         );
         return;
       }
-      if (isUsernameTaken(cleanName)) {
-        playErrorSound();
-        setErrorMsg(
-          isEn
-            ? 'This name is already registered! Please choose another.'
-            : 'এই নামটি ইতিমধ্যে রেজিস্ট্রেশন করা আছে! অন্য একটি নাম দিন।'
-        );
-        return;
-      }
       if (!phone.trim() || phone.length < 6) {
         playErrorSound();
         setErrorMsg(
@@ -146,7 +137,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setLoading(true);
       try {
         const availability = await checkUsernameAvailabilityInFirestore(cleanName);
-        if (availability === 'TAKEN') {
+        if (availability === 'TAKEN' || (availability === 'ERROR' && isUsernameTaken(cleanName))) {
           playErrorSound();
           setErrorMsg(
             isEn

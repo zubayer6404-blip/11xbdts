@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import { ArrowLeft, ChevronDown, EyeOff, Gamepad2, HelpCircle, Lock } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Gamepad2, HelpCircle } from 'lucide-react';
 import {
   UserProfile,
   Transaction,
@@ -501,7 +501,7 @@ export default function App() {
       | 'QUIZ_LOSS'
   ) => {
     const curUser = userRef.current;
-    if (!curUser) return;
+    if (!curUser || curUser.suspended) return;
 
     const nowStr = new Date().toLocaleTimeString('bn-BD', {
       hour: '2-digit',
@@ -609,6 +609,14 @@ export default function App() {
         error: isEn ? 'Please login first.' : 'অনুগ্রহ করে প্রথমে লগইন করুন।',
       };
     }
+    if (curUser.suspended) {
+      return {
+        ok: false,
+        error: isEn
+          ? 'Your account has been temporarily suspended by admin. Please contact support.'
+          : 'আপনার অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে সাসপেন্ড করা হয়েছে। বিস্তারিত জানতে সাপোর্টে যোগাযোগ করুন।',
+      };
+    }
     if (depositLockRef.current) {
       return {
         ok: false,
@@ -620,8 +628,10 @@ export default function App() {
 
     const cleanAmount = Math.round(amount * 100) / 100;
     const prevDepositAmount =
-      transactions.find((t) => t.userId === curUser.id && t.type === 'DEPOSIT')?.amount ??
-      getLastSubmittedRequestAmount(curUser.id, 'DEPOSIT');
+      transactions.find(
+        (t) =>
+          t.userId === curUser.id && t.type === 'DEPOSIT' && !t.id.startsWith('dep_adm_')
+      )?.amount ?? getLastSubmittedRequestAmount(curUser.id, 'DEPOSIT');
     if (
       prevDepositAmount !== null &&
       Math.round(prevDepositAmount * 100) === Math.round(cleanAmount * 100)
@@ -701,6 +711,14 @@ export default function App() {
         error: isEn ? 'Please login first.' : 'অনুগ্রহ করে প্রথমে লগইন করুন।',
       };
     }
+    if (curUser.suspended) {
+      return {
+        ok: false,
+        error: isEn
+          ? 'Your account has been temporarily suspended by admin. Please contact support.'
+          : 'আপনার অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে সাসপেন্ড করা হয়েছে। বিস্তারিত জানতে সাপোর্টে যোগাযোগ করুন।',
+      };
+    }
     if (withdrawLockRef.current) {
       return {
         ok: false,
@@ -712,8 +730,10 @@ export default function App() {
 
     const cleanAmount = Math.round(amount * 100) / 100;
     const prevWithdrawAmount =
-      transactions.find((t) => t.userId === curUser.id && t.type === 'WITHDRAW')?.amount ??
-      getLastSubmittedRequestAmount(curUser.id, 'WITHDRAW');
+      transactions.find(
+        (t) =>
+          t.userId === curUser.id && t.type === 'WITHDRAW' && !t.id.startsWith('wd_adm_')
+      )?.amount ?? getLastSubmittedRequestAmount(curUser.id, 'WITHDRAW');
     if (
       prevWithdrawAmount !== null &&
       Math.round(prevWithdrawAmount * 100) === Math.round(cleanAmount * 100)

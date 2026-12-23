@@ -118,15 +118,20 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
   const cleanUsername = normalizeRegistrationUsername(username);
   const localTaken = cleanUsername.length > 0 && isUsernameTaken(cleanUsername);
-  const usernameTaken = localTaken || remoteTaken;
+  const usernameTaken = remoteTaken;
 
   useEffect(() => {
     setRemoteTaken(false);
-    if (cleanUsername.length < 3 || localTaken) return;
+    if (cleanUsername.length < 3) return;
     let active = true;
     const timer = setTimeout(async () => {
       const status = await checkUsernameAvailabilityInFirestore(cleanUsername);
-      if (active) setRemoteTaken(status === 'TAKEN');
+      if (!active) return;
+      if (status === 'TAKEN') {
+        setRemoteTaken(true);
+      } else if (status === 'ERROR' && localTaken) {
+        setRemoteTaken(true);
+      }
     }, 350);
     return () => {
       active = false;
@@ -353,13 +358,9 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         return;
       }
       setErrorMsg(
-        err instanceof Error
-          ? isEn
-            ? `Failed to save account! Please try again. (${err.message.slice(0, 60)})`
-            : `অ্যাকাউন্ট সংরক্ষণে সমস্যা হয়েছে! আবার চেষ্টা করুন। (${err.message.slice(0, 60)})`
-          : isEn
-            ? 'Could not create account, please try again.'
-            : 'অ্যাকাউন্ট তৈরি করা যায়নি, আবার চেষ্টা করুন।'
+        isEn
+          ? 'Could not create account right now. Please check your connection and try again.'
+          : 'এই মুহূর্তে অ্যাকাউন্ট তৈরি করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
       );
     } finally {
       setSubmitting(false);

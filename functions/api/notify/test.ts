@@ -11,7 +11,35 @@ import {
 } from '../_shared';
 import firebaseConfig from '../../../firebase-applet-config.json';
 
+const TEST_RATE_WINDOW_MS = 60_000;
+const TEST_MAX_PER_IP = 6;
+const testIpHits = new Map<string, number[]>();
+
+function isTestRateAllowed(ip: string): boolean {
+  const now = Date.now();
+  const prev = testIpHits.get(ip) || [];
+  const fresh = prev.filter((ts) => now - ts < TEST_RATE_WINDOW_MS);
+  if (fresh.length >= TEST_MAX_PER_IP) {
+    testIpHits.set(ip, fresh);
+    return false;
+  }
+  fresh.push(now);
+  testIpHits.set(ip, fresh);
+  if (testIpHits.size > 1000) {
+    const oldest = testIpHits.keys().next().value;
+    if (oldest !== undefined) testIpHits.delete(oldest);
+  }
+  return true;
+}
+
 export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<Response> {
+  const ip = (context.request.headers.get('cf-connecting-ip') || 'unknown').slice(0, 64);
+  if (!isTestRateAllowed(ip)) {
+    return jsonResponse(
+      { ok: false, error: 'অনেকবার চেষ্টা করা হয়েছে। ১ মিনিট পর আবার চেষ্টা করুন।' },
+      429
+    );
+  }
   const isAdmin = await verifyAdminBearerToken(
     context.request,
     context.env,

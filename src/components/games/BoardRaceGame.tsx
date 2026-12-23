@@ -284,7 +284,6 @@ export const BoardRaceGame: React.FC<BoardRaceGameProps> = ({
   const [trailPos, setTrailPos] = useState<[number, number] | null>(null);
   const [banner, setBanner] = useState<FloatingBanner | null>(null);
   const [statusLog, setStatusLog] = useState<string>('আপনার চাল! ডাইসে ট্যাপ করুন (বের হতে ৬ লাগবে)');
-  const [moveHistory, setMoveHistory] = useState<string[]>([]);
   const [winnerIdx, setWinnerIdx] = useState<number | null>(null);
   const [muted, setMutedState] = useState<boolean>(() => getIsMuted());
 
@@ -330,10 +329,6 @@ export const BoardRaceGame: React.FC<BoardRaceGameProps> = ({
       if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
     };
   }, []);
-
-  const pushHistory = (entry: string) => {
-    setMoveHistory((prev) => [entry, ...prev].slice(0, 3));
-  };
 
   const toggleMute = () => {
     const next = !muted;
@@ -450,17 +445,6 @@ export const BoardRaceGame: React.FC<BoardRaceGameProps> = ({
           showBanner('🛡️ সেফ জোন (★) — এখানে গুটি কাটা যাবে না', 'safe', 2200);
         }
 
-        const tokenLabel = `#${BN_DIGITS[tokenIdx]}`;
-        const moveDesc =
-          startStep === -1
-            ? `${players[playerIdx].name}: (৬) → গুটি ${tokenLabel} বের হলো`
-            : targetStep === FINISH_STEP
-            ? `${players[playerIdx].name}: (${roll}) → গুটি ${tokenLabel} হোমে! 🏠`
-            : capturedCount > 0
-            ? `${players[playerIdx].name}: (${roll}) → ${capturedLastName}-এর গুটি কাটল! 💥`
-            : `${players[playerIdx].name}: (${roll}) → গুটি ${tokenLabel} ${roll} ঘর এগোল`;
-        pushHistory(moveDesc);
-
         // Check Win condition (all 4 tokens at FINISH_STEP)
         const finishedCount = finalSnapshot[playerIdx].filter((s) => s === FINISH_STEP).length;
         if (finishedCount >= TOKENS_TO_WIN) {
@@ -575,7 +559,6 @@ export const BoardRaceGame: React.FC<BoardRaceGameProps> = ({
 
       if (roll === 6 && nextSixCount >= 3) {
         setStatusLog(`⚠️ ${player.name} পরপর ৩ বার ৬ পেয়েছে — চাল বাতিল!`);
-        pushHistory(`${player.name}: পরপর ৩ ছক্কা (বাতিল)`);
         const tPass = window.setTimeout(() => {
           advanceTurn(getNextActivePlayer(currentTurn));
         }, 760);
@@ -586,7 +569,6 @@ export const BoardRaceGame: React.FC<BoardRaceGameProps> = ({
       const movable = getMovableTokens(currentTurn, roll, latestTokens);
       if (movable.length === 0) {
         setStatusLog(`${player.name}: ডাইসে ${roll} উঠেছে (কোনো চাল নেই)`);
-        pushHistory(`${player.name}: (${roll}) — চাল নেই`);
         const tPass = window.setTimeout(() => {
           advanceTurn(getNextActivePlayer(currentTurn));
         }, 560);
@@ -701,7 +683,6 @@ export const BoardRaceGame: React.FC<BoardRaceGameProps> = ({
         playErrorSound();
         showBanner('⚠️ পরপর ৩ বার ৬ পড়েছে — এই চাল বাতিল!', 'warn', 1700);
         setStatusLog('⚠️ পরপর ৩ বার ৬ পড়েছে — চাল বাতিল!');
-        pushHistory(`${players[0].name}: পরপর ৩ ছক্কা (বাতিল)`);
         const tPass = window.setTimeout(() => {
           advanceTurn(getNextActivePlayer(0));
         }, 900);
@@ -717,7 +698,6 @@ export const BoardRaceGame: React.FC<BoardRaceGameProps> = ({
             ? `ডাইসে ${roll} উঠেছে — ঘর থেকে বের হতে ৬ লাগবে!`
             : `ডাইসে ${roll} উঠেছে — কোনো বৈধ চাল নেই`
         );
-        pushHistory(`${players[0].name}: (${roll}) — চাল নেই`);
         const tPass = window.setTimeout(() => {
           advanceTurn(getNextActivePlayer(0));
         }, 720);

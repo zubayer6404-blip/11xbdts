@@ -729,6 +729,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
+            (!('suspended' in existing()) || existing().suspended != true) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'balance',
               'totalEarnings',
@@ -816,6 +817,7 @@ service cloud.firestore {
           isValidSignupBonusTx(transactionId, incoming()) ||
           (
             exists(/databases/$(database)/documents/users/$(incoming().userId)) &&
+            (!('suspended' in get(/databases/$(database)/documents/users/$(incoming().userId)).data) || get(/databases/$(database)/documents/users/$(incoming().userId)).data.suspended != true) &&
             incoming().type != 'BONUS' &&
             (
               (

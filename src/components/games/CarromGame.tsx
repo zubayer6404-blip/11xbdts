@@ -176,20 +176,6 @@ function isStrikerOverlapping(x: number, y: number, pucks: Puck[]): boolean {
   return false;
 }
 
-function findNearestValidStrikerX(preferredX: number, y: number, pucks: Puck[]): number {
-  const clamped = Math.max(BASE_LEFT, Math.min(BASE_RIGHT, preferredX));
-  if (!isStrikerOverlapping(clamped, y, pucks)) return clamped;
-  for (let offset = 4; offset <= BASE_RIGHT - BASE_LEFT; offset += 4) {
-    if (clamped + offset <= BASE_RIGHT && !isStrikerOverlapping(clamped + offset, y, pucks)) {
-      return clamped + offset;
-    }
-    if (clamped - offset >= BASE_LEFT && !isStrikerOverlapping(clamped - offset, y, pucks)) {
-      return clamped - offset;
-    }
-  }
-  return clamped;
-}
-
 function findNearestValidStrikerPos(
   axis: 'H' | 'V',
   fixedCoord: number,

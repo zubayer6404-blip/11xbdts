@@ -14,7 +14,7 @@ import {
   X,
   Save,
 } from 'lucide-react';
-import { MiniGame, GameOverrideItem, GameCategory } from '../../types';
+import { GameOverrideItem, GameCategory } from '../../types';
 import { MINI_GAMES } from '../../data/gamesData';
 import { getEffectiveGames } from '../../utils/storage';
 

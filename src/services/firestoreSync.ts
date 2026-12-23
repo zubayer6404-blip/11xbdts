@@ -465,8 +465,9 @@ export async function syncPlayerToFirestore(
   playerUid: string,
   profile: UserProfile,
   email?: string | null,
-  password?: string
-): Promise<void> {
+  password?: string,
+  options?: { onlyIfMissing?: boolean }
+): Promise<boolean> {
   const safeUid = sanitizeId(playerUid, 128);
   const userRef = doc(db, 'users', safeUid);
   const privateRef = doc(db, 'users', safeUid, 'private', 'info');
@@ -474,10 +475,18 @@ export async function syncPlayerToFirestore(
 
   try {
     const snap = await getDoc(userRef);
-    const username = clampStr(profile.name || 'Player', 64);
+    if (snap.exists() && options?.onlyIfMissing) {
+      return false;
+    }
+    const username = clampStr(normalizeRegistrationUsername(profile.name || 'Player'), 64);
     const country = clampStr(profile.country || '🇧🇩 বাংলাদেশ', 80);
     const phone = clampStr(profile.phone || '+880 00000000', 32);
     const joinedAt = clampStr(profile.joinedAt || 'আজ', 64);
+    const cleanRefCode = (profile.referralCode || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 32);
 
     if (!snap.exists()) {
       const batch = writeBatch(db);
@@ -496,8 +505,8 @@ export async function syncPlayerToFirestore(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
-      if (profile.referralCode && profile.referralCode.trim()) {
-        publicPayload.referralCode = clampStr(profile.referralCode, 32);
+      if (cleanRefCode) {
+        publicPayload.referralCode = cleanRefCode;
       }
 
       const privatePayload: Record<string, unknown> = {
@@ -618,6 +627,7 @@ export async function syncPlayerToFirestore(
         }
       }
     }
+    return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -667,7 +677,11 @@ export async function recordGameUpdateInFirestore(
   }
 ): Promise<
   | { synced: true; balance: number; totalEarnings: number }
-  | { synced: false; reason: 'NOT_FOUND' | 'INSUFFICIENT' | 'SKIPPED' | 'ERROR'; balance?: number }
+  | {
+      synced: false;
+      reason: 'NOT_FOUND' | 'INSUFFICIENT' | 'SKIPPED' | 'SUSPENDED' | 'ERROR';
+      balance?: number;
+    }
 > {
   const safeUid = sanitizeId(playerUid, 128);
   const safeTxId = sanitizeId(params.txId, 64);
@@ -682,6 +696,9 @@ export async function recordGameUpdateInFirestore(
       }
 
       const data = userSnap.data();
+      if (data.suspended === true) {
+        return { synced: false as const, reason: 'SUSPENDED' as const };
+      }
       const prevBalance = Number(data.balance || 0);
       const prevEarnings = Number(data.totalEarnings || 0);
       const prevBets = Number(data.totalBetsCount || 0);
@@ -771,6 +788,12 @@ export async function submitDepositInFirestore(
     if (!userSnap.exists()) {
       return { ok: false, error: 'ক্লাউডে ইউজার অ্যাকাউন্ট পাওয়া যায়নি।' };
     }
+    if (userSnap.data().suspended === true) {
+      return {
+        ok: false,
+        error: 'আপনার অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে সাসপেন্ড করা হয়েছে।',
+      };
+    }
 
     const payload: Record<string, unknown> = {
       id: safeTxId,
@@ -830,13 +853,21 @@ export async function submitWithdrawalInFirestore(
         };
       }
 
+      if (userSnap.data().suspended === true) {
+        return {
+          ok: false as const,
+          reason: 'ERROR' as const,
+          error: 'আপনার অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে সাসপেন্ড করা হয়েছে।',
+        };
+      }
+
       const prevRecentIds: string[] = Array.isArray(userSnap.data().recentTxIds)
         ? (userSnap.data().recentTxIds as unknown[])
             .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
             .slice(0, 12)
         : [];
       for (const prevId of prevRecentIds) {
-        if (!prevId.startsWith('wd_')) continue;
+        if (!prevId.startsWith('wd_') || prevId.startsWith('wd_adm_')) continue;
         const prevTxSnap = await trx.get(doc(db, 'transactions', sanitizeId(prevId, 64)));
         if (prevTxSnap.exists()) {
           const prevData = prevTxSnap.data();
@@ -1035,7 +1066,7 @@ export function subscribeAdminCloudData(
                 password = priv.password ? String(priv.password) : undefined;
               }
             } catch (privErr) {
-              handleFirestoreError(privErr, OperationType.GET, `users/${docSnap.id}/private/info`);
+              console.warn(`Private profile read skipped for ${docSnap.id}:`, privErr);
             }
             return {
               uid: String(data.uid || docSnap.id),
@@ -1075,7 +1106,7 @@ export function subscribeAdminCloudData(
   );
 
   unsubTxs = onSnapshot(
-    query(collection(db, txPath), orderBy('createdAt', 'desc')),
+    query(collection(db, txPath), orderBy('createdAt', 'desc'), limit(500)),
     (snapshot) => {
       const list: Transaction[] = snapshot.docs.map((d) => docToTransaction(d.id, d.data()));
       onTransactions(list);
@@ -1310,8 +1341,10 @@ export async function adminSyncLocalAccountsToFirestore(
   let synced = 0;
   for (const rec of records) {
     const uid = sanitizeId(rec.profile.id, 128);
-    await syncPlayerToFirestore(uid, rec.profile, undefined, rec.password);
-    synced += 1;
+    const created = await syncPlayerToFirestore(uid, rec.profile, undefined, rec.password, {
+      onlyIfMissing: true,
+    });
+    if (created) synced += 1;
   }
   return synced;
 }
@@ -1814,10 +1847,14 @@ export async function adminUpdateFirestoreUserReferralCode(
 ): Promise<void> {
   const safeUid = sanitizeId(userId, 128);
   const path = `users/${safeUid}`;
-  const cleanCode = clampStr(referralCode || '', 32);
+  const cleanCode = (referralCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32);
   try {
     await updateDoc(doc(db, 'users', safeUid), {
-      referralCode: cleanCode,
+      referralCode: cleanCode ? cleanCode : deleteField(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1898,7 +1935,12 @@ export async function adminSaveReferralCodeInFirestore(
   const path = `referralCodes/${cleanCode}`;
   try {
     if (isNew) {
-      await setDoc(doc(db, 'referralCodes', cleanCode), {
+      const refDoc = doc(db, 'referralCodes', cleanCode);
+      const existing = await getDoc(refDoc);
+      if (existing.exists()) {
+        throw new Error(`রেফারেল কোড "${cleanCode}" ইতিমধ্যে বিদ্যমান আছে।`);
+      }
+      await setDoc(refDoc, {
         code: cleanCode,
         agentName: clampStr(item.agentName || '', 64),
         bonusAmount: bonus,
@@ -1916,6 +1958,9 @@ export async function adminSaveReferralCodeInFirestore(
       });
     }
   } catch (error) {
+    if (error instanceof Error && error.message.includes('ইতিমধ্যে বিদ্যমান')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

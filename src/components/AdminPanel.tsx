@@ -356,7 +356,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 topic,
                 server: sec.notifyNtfyServer,
                 accessToken: sec.notifyNtfyAccessToken,
-                title: `[${st.siteName || '11xbdts'}] New Deposit ৳${Math.round(t.amount)}`,
+                title: `[${st.siteName || '11xbdts'}] New Deposit BDT ${Math.round(t.amount)}`,
                 body: `💰 নতুন ডিপোজিট রিকোয়েস্ট\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nপ্রেরক নম্বর: ${t.senderPhone || '-'}\nTrxID: ${t.trxId || 'নেই'}`,
                 priority: 'high',
                 tags: ['moneybag', 'arrow_down'],
@@ -366,7 +366,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 topic,
                 server: sec.notifyNtfyServer,
                 accessToken: sec.notifyNtfyAccessToken,
-                title: `[${st.siteName || '11xbdts'}] New Withdraw ৳${Math.round(t.amount)}`,
+                title: `[${st.siteName || '11xbdts'}] New Withdraw BDT ${Math.round(t.amount)}`,
                 body: `💸 নতুন উইথড্র আবেদন\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nরিসিভার নম্বর: ${t.receiverPhone || '-'}`,
                 priority: 'urgent',
                 tags: ['warning', 'money_with_wings'],
@@ -391,7 +391,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           const canPushSupport =
             st.notifyNtfyEnabled !== false &&
             st.notifyOnSupport !== false &&
-            isValidNtfyTopic(topic);
+            isValidNtfyTopic(topic) &&
+            !isValidNtfyTopic(st.notifyNtfyTopic);
           tickets.forEach((tk) => {
             if (seenTicketIdsRef.current.has(tk.id)) return;
             seenTicketIdsRef.current.add(tk.id);
@@ -468,15 +469,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           // ignore transient settings bootstrap failure
         }
         try {
-          const localRecs = getAllRegisteredUsersForAdmin();
-          if (localRecs.length > 0) {
-            const count = await adminSyncLocalAccountsToFirestore(localRecs);
-            if (count > 0) notes.push(`${count}টি ইউজার অ্যাকাউন্ট`);
-          }
-        } catch {
-          // ignore transient user sync failure
-        }
-        try {
           const localTkts = getStoredSupportTickets();
           if (localTkts.length > 0) {
             const count = await adminSyncLocalTicketsToFirestore(localTkts);
@@ -546,6 +538,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           phone: cu.phone || existingLocal?.phone || '',
           password: cu.password || existingLocal?.password,
           referralCode: cu.referralCode || existingLocal?.referralCode,
+          suspended: cu.suspended === true,
         });
       }
       const { repaired, skippedNoPassword } = await adminSyncAndRepairAllUsers(
@@ -1066,6 +1059,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const minDep = Math.max(1, Math.round(Number(draftSettings.minDeposit) || 50));
     const maxDep = Math.max(minDep, Math.round(Number(draftSettings.maxDeposit) || 25000));
     const minWd = Math.max(1, Math.round(Number(draftSettings.minWithdraw) || 50));
+
+    const rawNtfyTopic = (draftSecrets.notifyNtfyTopic || '').trim();
+    if (rawNtfyTopic && !isValidNtfyTopic(rawNtfyTopic)) {
+      playErrorSound();
+      setSavingSettings(false);
+      setStatusMsg(
+        'বৈধ ntfy গোপন টপিক নাম দিন (কমপক্ষে ৩ অক্ষর; শুধু ইংরেজি অক্ষর, সংখ্যা, - বা _) অথবা খালি রাখুন।'
+      );
+      return;
+    }
 
     const cleaned: SiteSettings = {
       ...draftSettings,
