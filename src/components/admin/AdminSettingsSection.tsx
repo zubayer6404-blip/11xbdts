@@ -727,15 +727,15 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             </div>
             <span
               className={`inline-block text-[10px] font-bold px-2.5 py-1 rounded-lg border ${
-                notifyStatus.ntfyConfigured
+                notifyStatus.ntfyConfigured || isValidNtfyTopic(draftSettings.notifyNtfyTopic)
                   ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
                   : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
               }`}
             >
-              {notifyStatus.ntfyConfigured
-                ? '২৪/৭ সার্ভারে চালু'
+              {notifyStatus.ntfyConfigured || isValidNtfyTopic(draftSettings.notifyNtfyTopic)
+                ? '২৪/৭ অটো চালু'
                 : isValidNtfyTopic(draftSecrets.notifyNtfyTopic)
-                  ? 'সার্ভারে NTFY_TOPIC নেই'
+                  ? 'সেভ করুন চাপুন'
                   : 'সেট করা হয়নি'}
             </span>
           </div>
@@ -812,13 +812,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
               আপনি ও আপনার টিমের ২–৩ জন সবার ফোনে <strong className="text-slate-200">ntfy</strong> অ্যাপ ইনস্টল করে ঠিক এই একই টপিক নামটি Subscribe করলেই সবার ফোনে একসাথে কপি বাটনসহ নোটিফিকেশন যাবে।
             </p>
             {isValidNtfyTopic(draftSecrets.notifyNtfyTopic) && (
-              <div
-                className={`p-3 rounded-xl border text-[11px] space-y-1.5 ${
-                  notifyStatus.ntfyConfigured
-                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-100'
-                    : 'bg-amber-500/10 border-amber-400/35 text-amber-100'
-                }`}
-              >
+              <div className="p-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-[11px] text-emerald-100 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span>
                     ১. উপরের নামটি কপি করে ফোনের <strong>ntfy</strong> অ্যাপে (<strong>+</strong> চেপে) পেস্ট করুন → <strong>সেভ করুন</strong> → <strong>টেস্ট পাঠান</strong>।
@@ -832,13 +826,9 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                     লিংক খুলে চেক করুন ↗
                   </a>
                 </div>
-                {!notifyStatus.ntfyConfigured && (
-                  <div className="pt-1 border-t border-amber-400/20 text-amber-200 leading-relaxed">
-                    <strong>গুরুত্বপূর্ণ:</strong> এখন <strong>NTFY_TOPIC</strong> সার্ভারে যুক্ত নেই, তাই অ্যাডমিন প্যানেল বন্ধ থাকলে ডিপোজিট/উইথড্র/রেজিস্ট্রেশন নোটিফিকেশন ফোনে যাবে না। ২৪ ঘণ্টা অটো অ্যালার্ট পেতে:
-                    <br />• <strong>Cloudflare Pages</strong>-এ শুধু <code className="font-mono text-white">dist</code> নয়, <strong>Git বা Wrangler</strong> দিয়ে <code className="font-mono text-white">functions/</code> ফোল্ডারসহ ডিপ্লয় করুন।
-                    <br />• <strong>Settings → Environment variables</strong>-এ ঠিক এই নামটি <code className="font-mono font-bold text-white">NTFY_TOPIC</code> হিসেবে (এবং ৪২৯ লিমিট এড়াতে ঐচ্ছিক <code className="font-mono font-bold text-white">NTFY_TOKEN</code>) সেভ করে <strong>নতুন ডিপ্লয়</strong> দিন।
-                  </div>
-                )}
+                <div className="pt-1 border-t border-emerald-400/20 text-emerald-200/95 leading-relaxed">
+                  ✓ <strong>কোনো বাড়তি সেটআপ লাগবে না!</strong> এখানে সেভ করলেই অ্যাডমিন প্যানেল বন্ধ থাকলেও ২৪ ঘণ্টা সব ডিপোজিট, উইথড্র ও রেজিস্ট্রেশন নোটিফিকেশন সরাসরি আপনার ফোনে চলে যাবে।
+                </div>
               </div>
             )}
           </div>

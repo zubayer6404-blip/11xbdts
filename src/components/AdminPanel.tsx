@@ -299,7 +299,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           const canPushRegister =
             st.notifyNtfyEnabled !== false &&
             st.notifyOnRegister !== false &&
-            isValidNtfyTopic(topic);
+            isValidNtfyTopic(topic) &&
+            !isValidNtfyTopic(st.notifyNtfyTopic);
           users.forEach((u) => {
             if (seenUserUidsRef.current.has(u.uid)) return;
             seenUserUidsRef.current.add(u.uid);
@@ -339,7 +340,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           const sec = draftSecretsRef.current;
           const st = siteSettingsRef.current;
           const topic = (sec.notifyNtfyTopic || '').trim();
-          const canPush = st.notifyNtfyEnabled !== false && isValidNtfyTopic(topic);
+          const canPush =
+            st.notifyNtfyEnabled !== false &&
+            isValidNtfyTopic(topic) &&
+            !isValidNtfyTopic(st.notifyNtfyTopic);
           txs.forEach((t) => {
             if (seenTxIdsRef.current.has(t.id)) return;
             seenTxIdsRef.current.add(t.id);
@@ -420,11 +424,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
     adminLoadSecretsFromFirestore().then((sec) => {
       const savedTopic = (sec.notifyNtfyTopic || '').trim();
+      const savedServer = (sec.notifyNtfyServer || 'https://ntfy.sh').trim() || 'https://ntfy.sh';
       setDraftSecrets((prev) => ({
         ...sec,
         notifyNtfyTopic:
           savedTopic || prev.notifyNtfyTopic?.trim() || getOrCreateStarterNtfyTopic(),
       }));
+      if (
+        isValidNtfyTopic(savedTopic) &&
+        ((siteSettingsRef.current.notifyNtfyTopic || '').trim() !== savedTopic ||
+          (siteSettingsRef.current.notifyNtfyServer || 'https://ntfy.sh').trim() !== savedServer)
+      ) {
+        const syncedSettings: SiteSettings = {
+          ...siteSettingsRef.current,
+          notifyNtfyTopic: savedTopic,
+          notifyNtfyServer: savedServer,
+        };
+        adminSaveSiteSettingsToFirestore(syncedSettings)
+          .then(() => {
+            saveSiteSettings(syncedSettings);
+            onUpdateSiteSettings(syncedSettings);
+          })
+          .catch(() => {
+            // Will retry on explicit save
+          });
+      }
     });
 
     if (!autoCloudSyncedRef.current) {
@@ -1035,6 +1059,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       announcementText: draftSettings.announcementText.trim(),
       notifyWhatsappNumber: draftSettings.notifyWhatsappNumber.trim(),
       notifyTelegramTarget: draftSettings.notifyTelegramTarget.trim(),
+      notifyNtfyTopic: (draftSecrets.notifyNtfyTopic || '').trim(),
+      notifyNtfyServer: (draftSecrets.notifyNtfyServer || 'https://ntfy.sh').trim() || 'https://ntfy.sh',
       heroBannerUrl: (draftSettings.heroBannerUrl || '').trim(),
       regBannerUrl: (draftSettings.regBannerUrl || '').trim(),
       depositBannerUrl: (draftSettings.depositBannerUrl || '').trim(),
@@ -1062,13 +1088,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleSaveNtfyConfig = async (): Promise<boolean> => {
     try {
+      const cleanTopic = (draftSecrets.notifyNtfyTopic || '').trim();
+      const cleanServer = (draftSecrets.notifyNtfyServer || 'https://ntfy.sh').trim() || 'https://ntfy.sh';
       const nextSettings: SiteSettings = {
         ...siteSettings,
         notifyNtfyEnabled: draftSettings.notifyNtfyEnabled !== false,
+        notifyNtfyTopic: cleanTopic,
+        notifyNtfyServer: cleanServer,
       };
       const cleanedSecrets: AdminSecretSettings = {
         ...draftSecrets,
-        notifyNtfyTopic: (draftSecrets.notifyNtfyTopic || '').trim(),
+        notifyNtfyTopic: cleanTopic,
+        notifyNtfyServer: cleanServer,
       };
       await adminSaveSecretsToFirestore(cleanedSecrets);
       await adminSaveSiteSettingsToFirestore(nextSettings);
@@ -1081,6 +1112,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setDraftSettings((prev) => ({
         ...prev,
         notifyNtfyEnabled: nextSettings.notifyNtfyEnabled,
+        notifyNtfyTopic: cleanTopic,
+        notifyNtfyServer: cleanServer,
       }));
       playSuccessSound();
       setStatusMsg('ntfy গোপন পুশ চ্যানেলের সেটিংস Firebase-এ স্থায়ীভাবে সেভ হয়েছে!');

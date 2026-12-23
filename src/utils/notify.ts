@@ -92,6 +92,93 @@ export function clearStarterNtfyTopic(): void {
   }
 }
 
+const clientAlertDedup = new Map<string, number>();
+
+function isDuplicateClientAlert(key: string): boolean {
+  const now = Date.now();
+  const prev = clientAlertDedup.get(key);
+  if (prev && now - prev < 15_000) return true;
+  clientAlertDedup.set(key, now);
+  if (clientAlertDedup.size > 200) {
+    const oldest = clientAlertDedup.keys().next().value;
+    if (oldest !== undefined) clientAlertDedup.delete(oldest);
+  }
+  return false;
+}
+
+function buildClientNtfyAlert(siteName: string, payload: AdminAlertPayload): {
+  title: string;
+  body: string;
+  priority: 'default' | 'high' | 'urgent';
+  tags: string[];
+} {
+  const username = (payload.username || 'অজানা').trim().slice(0, 64);
+  const amountNum = Number(payload.amount);
+  const hasAmount = Number.isFinite(amountNum) && amountNum >= 0;
+  const amountText = hasAmount ? `৳${amountNum.toFixed(0)}` : '';
+  const amountTitle = hasAmount ? `BDT ${amountNum.toFixed(0)}` : '';
+  const timeText = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
+
+  if (payload.type === 'DEPOSIT') {
+    return {
+      title: `[${siteName}] New Deposit ${amountTitle}`.trim(),
+      priority: 'high',
+      tags: ['moneybag', 'arrow_down'],
+      body: [
+        `💰 নতুন ডিপোজিট রিকোয়েস্ট (${siteName})`,
+        `ইউজার: ${username}`,
+        ...(amountText ? [`পরিমাণ: ${amountText}`] : []),
+        ...(payload.method ? [`মাধ্যম: ${payload.method}`] : []),
+        ...(payload.senderPhone ? [`প্রেরক নম্বর: ${payload.senderPhone}`] : []),
+        ...(payload.trxId ? [`TrxID: ${payload.trxId}`] : ['TrxID: দেওয়া হয়নি']),
+        `সময়: ${timeText}`,
+      ].join('\n'),
+    };
+  }
+  if (payload.type === 'WITHDRAW') {
+    return {
+      title: `[${siteName}] New Withdraw ${amountTitle}`.trim(),
+      priority: 'urgent',
+      tags: ['warning', 'money_with_wings'],
+      body: [
+        `💸 নতুন উইথড্র আবেদন (${siteName})`,
+        `ইউজার: ${username}`,
+        ...(amountText ? [`পরিমাণ: ${amountText}`] : []),
+        ...(payload.method ? [`মাধ্যম: ${payload.method}`] : []),
+        ...(payload.receiverPhone ? [`রিসিভার নম্বর: ${payload.receiverPhone}`] : []),
+        `সময়: ${timeText}`,
+      ].join('\n'),
+    };
+  }
+  if (payload.type === 'REGISTER') {
+    return {
+      title: `[${siteName}] New User Registered`,
+      priority: 'default',
+      tags: ['tada', 'bust_in_silhouette'],
+      body: [
+        `🆕 নতুন ইউজার রেজিস্ট্রেশন (${siteName})`,
+        `ইউজারনেম: ${username}`,
+        ...(payload.phone ? [`মোবাইল: ${payload.phone}`] : []),
+        ...(payload.referralCode ? [`রেফারেল কোড: ${payload.referralCode}`] : []),
+        ...(hasAmount && amountNum > 0 ? [`সাইনআপ বোনাস: ${amountText}`] : []),
+        `সময়: ${timeText}`,
+      ].join('\n'),
+    };
+  }
+  return {
+    title: `[${siteName}] New Support Message`,
+    priority: 'high',
+    tags: ['speech_balloon'],
+    body: [
+      `💬 নতুন সাপোর্ট মেসেজ (${siteName})`,
+      `ইউজার: ${username}`,
+      ...(payload.phone ? [`মোবাইল: ${payload.phone}`] : []),
+      ...(payload.message ? [`বার্তা: ${payload.message}`] : []),
+      `সময়: ${timeText}`,
+    ].join('\n'),
+  };
+}
+
 export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPayload): void {
   try {
     if (payload.type === 'DEPOSIT' && siteSettings.notifyOnDeposit === false) return;
@@ -103,12 +190,32 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
     const ntfyEnabled = siteSettings.notifyNtfyEnabled !== false;
     if (!telegramEnabled && !ntfyEnabled) return;
 
+    const siteName = siteSettings.siteName || '11xbdts';
+    const fallbackTopic = (siteSettings.notifyNtfyTopic || '').trim();
+    const fallbackServer = siteSettings.notifyNtfyServer;
+    const canFallbackDirect = ntfyEnabled && isValidNtfyTopic(fallbackTopic);
+
+    const triggerDirectFallback = () => {
+      if (!canFallbackDirect) return;
+      const dedupKey = `${payload.type}:${payload.username || ''}:${payload.amount || ''}:${payload.method || ''}:${payload.trxId || ''}:${payload.phone || payload.senderPhone || payload.receiverPhone || ''}`;
+      if (isDuplicateClientAlert(dedupKey)) return;
+      const msg = buildClientNtfyAlert(siteName, payload);
+      void sendDirectNtfyPush({
+        topic: fallbackTopic,
+        server: fallbackServer,
+        title: msg.title,
+        body: msg.body,
+        priority: msg.priority,
+        tags: msg.tags,
+      });
+    };
+
     void fetch('/api/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       keepalive: true,
       body: JSON.stringify({
-        siteName: siteSettings.siteName || '11xbdts',
+        siteName,
         channels: {
           telegram: telegramEnabled,
           ntfy: ntfyEnabled,
@@ -118,24 +225,26 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
     })
       .then(async (res) => {
         if (!res.ok) {
-          console.warn(`[notify] /api/notify failed (${res.status}). Check Cloudflare Pages Functions deployment and env vars.`);
+          triggerDirectFallback();
           return;
         }
         const ct = res.headers.get('content-type') || '';
         if (!ct.includes('application/json')) {
-          console.warn('[notify] /api/notify returned non-JSON (static deploy without functions/).');
+          triggerDirectFallback();
           return;
         }
         const data = (await res.json()) as {
           ntfy?: NotifyChannelResult;
           telegram?: NotifyChannelResult;
+          deduplicated?: boolean;
         };
+        if (data.deduplicated) return;
         if (ntfyEnabled && data.ntfy && !data.ntfy.ok) {
-          console.warn('[notify] ntfy alert not delivered:', data.ntfy.error || 'skipped');
+          triggerDirectFallback();
         }
       })
       .catch(() => {
-        // Never block user flows if notification delivery fails
+        triggerDirectFallback();
       });
   } catch {
     // Non-blocking

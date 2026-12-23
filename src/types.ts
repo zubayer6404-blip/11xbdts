@@ -153,6 +153,8 @@ export interface SiteSettings {
   notifyTelegramEnabled: boolean;
   notifyTelegramTarget: string;
   notifyNtfyEnabled?: boolean;
+  notifyNtfyTopic?: string;
+  notifyNtfyServer?: string;
   notifyOnDeposit: boolean;
   notifyOnWithdraw: boolean;
   notifyOnRegister?: boolean;

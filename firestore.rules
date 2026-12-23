@@ -490,6 +490,8 @@ service cloud.firestore {
         'notifyTelegramEnabled',
         'notifyTelegramTarget',
         'notifyNtfyEnabled',
+        'notifyNtfyTopic',
+        'notifyNtfyServer',
         'notifyOnDeposit',
         'notifyOnWithdraw',
         'notifyOnRegister',
@@ -546,6 +548,16 @@ service cloud.firestore {
       data.notifyTelegramEnabled is bool &&
       data.notifyTelegramTarget is string && data.notifyTelegramTarget.size() <= 128 &&
       (!('notifyNtfyEnabled' in data) || data.notifyNtfyEnabled is bool) &&
+      (!('notifyNtfyTopic' in data) || (
+        data.notifyNtfyTopic is string &&
+        data.notifyNtfyTopic.size() <= 128 &&
+        data.notifyNtfyTopic.matches('^([a-zA-Z0-9_-]{3,128})?$')
+      )) &&
+      (!('notifyNtfyServer' in data) || (
+        data.notifyNtfyServer is string &&
+        data.notifyNtfyServer.size() <= 200 &&
+        (data.notifyNtfyServer == '' || data.notifyNtfyServer.matches('^https://.*$'))
+      )) &&
       data.notifyOnDeposit is bool &&
       data.notifyOnWithdraw is bool &&
       (!('notifyOnRegister' in data) || data.notifyOnRegister is bool) &&

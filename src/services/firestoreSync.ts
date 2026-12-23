@@ -2254,6 +2254,11 @@ export function subscribeSiteSettings(
           d.notifyTelegramTarget ?? DEFAULT_SITE_SETTINGS.notifyTelegramTarget
         ),
         notifyNtfyEnabled: d.notifyNtfyEnabled !== false,
+        notifyNtfyTopic: typeof d.notifyNtfyTopic === 'string' ? d.notifyNtfyTopic.trim() : '',
+        notifyNtfyServer:
+          typeof d.notifyNtfyServer === 'string' && d.notifyNtfyServer.trim()
+            ? d.notifyNtfyServer.trim()
+            : 'https://ntfy.sh',
         notifyOnDeposit: d.notifyOnDeposit !== false,
         notifyOnWithdraw: d.notifyOnWithdraw !== false,
         notifyOnRegister: d.notifyOnRegister !== false,
@@ -2339,6 +2344,8 @@ export async function adminSaveSiteSettingsToFirestore(
       notifyTelegramEnabled: Boolean(settings.notifyTelegramEnabled),
       notifyTelegramTarget: clampStr(settings.notifyTelegramTarget || '', 128),
       notifyNtfyEnabled: settings.notifyNtfyEnabled !== false,
+      notifyNtfyTopic: sanitizeNtfyTopicForRule(settings.notifyNtfyTopic),
+      notifyNtfyServer: sanitizeNtfyServerForRule(settings.notifyNtfyServer),
       notifyOnDeposit: Boolean(settings.notifyOnDeposit),
       notifyOnWithdraw: Boolean(settings.notifyOnWithdraw),
       notifyOnRegister: settings.notifyOnRegister !== false,

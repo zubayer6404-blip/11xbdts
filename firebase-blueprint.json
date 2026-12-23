@@ -608,6 +608,18 @@
           "type": "boolean",
           "description": "Whether automatic ntfy mobile push notifications are enabled"
         },
+        "notifyNtfyTopic": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_-]{3,128})?$",
+          "description": "Optional ntfy topic name used for automatic 24/7 deposit, withdraw, and registration push alerts"
+        },
+        "notifyNtfyServer": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^(https://.*)?$",
+          "description": "Optional HTTPS ntfy server base URL (defaults to https://ntfy.sh)"
+        },
         "notifyOnRegister": {
           "type": "boolean",
           "description": "Whether admin receives alerts on new user registrations"
