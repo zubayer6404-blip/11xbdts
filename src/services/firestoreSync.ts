@@ -122,6 +122,7 @@ export interface CloudUserRecord {
   vipLevel: number;
   referralCode?: string;
   customWinRate?: number | null;
+  suspended?: boolean;
   joinedAt: string;
 }
 
@@ -271,10 +272,14 @@ export async function registerPlayerInFirestore(
 
   try {
     await runTransaction(db, async (trx) => {
+      // Firestore requires ALL reads to execute before ANY writes inside a transaction.
       const existingUname = await trx.get(unameRef);
       if (existingUname.exists()) {
         throw new Error('USERNAME_TAKEN');
       }
+
+      const phoneRef = phoneKey ? doc(db, 'phoneLookups', phoneKey) : null;
+      const existingPhone = phoneRef ? await trx.get(phoneRef) : null;
 
       trx.set(userRef, publicPayload);
       trx.set(privateRef, privatePayload);
@@ -299,18 +304,14 @@ export async function registerPlayerInFirestore(
         createdAt: serverTimestamp(),
       });
 
-      if (phoneKey) {
-        const phoneRef = doc(db, 'phoneLookups', phoneKey);
-        const existingPhone = await trx.get(phoneRef);
-        if (!existingPhone.exists()) {
-          trx.set(phoneRef, {
-            key: phoneKey,
-            uid: safeUid,
-            username,
-            passHash,
-            createdAt: serverTimestamp(),
-          });
-        }
+      if (phoneRef && phoneKey && existingPhone && !existingPhone.exists()) {
+        trx.set(phoneRef, {
+          key: phoneKey,
+          uid: safeUid,
+          username,
+          passHash,
+          createdAt: serverTimestamp(),
+        });
       }
     });
     return { bonusApplied: cleanBonus, bonusTx };
@@ -329,6 +330,7 @@ export async function loginPlayerFromFirestore(
   | { status: 'OK'; profile: UserProfile }
   | { status: 'WRONG_PASSWORD' }
   | { status: 'NOT_FOUND' }
+  | { status: 'SUSPENDED' }
 > {
   const clean = identifier.trim();
   const passHash = await sha256Hex(password);
@@ -367,6 +369,9 @@ export async function loginPlayerFromFirestore(
     const userSnap = await getDoc(doc(db, 'users', uid));
     if (!userSnap.exists()) return { status: 'NOT_FOUND' };
     const data = userSnap.data();
+    if (data.suspended === true) {
+      return { status: 'SUSPENDED' };
+    }
     const isPhone = /^[+\d\s-]+$/.test(clean);
 
     const profile: UserProfile = {
@@ -383,6 +388,7 @@ export async function loginPlayerFromFirestore(
       avatarSeed: String(data.username || 'usr').slice(0, 3).toLowerCase(),
       joinedAt: String(data.joinedAt || 'আজ'),
       referralCode: data.referralCode ? String(data.referralCode) : undefined,
+      suspended: false,
       freeSpinAvailable: true,
     };
 
@@ -396,6 +402,7 @@ export interface FetchedPlayerProfile {
   exists: boolean;
   balance: number;
   totalEarnings: number;
+  suspended?: boolean;
   lastTxId?: string;
   recentTxIds?: string[];
 }
@@ -417,6 +424,7 @@ export async function fetchPlayerProfileFromFirestore(
       exists: true,
       balance: Number(data.balance || 0),
       totalEarnings: Number(data.totalEarnings || 0),
+      suspended: data.suspended === true,
       lastTxId: typeof data.lastTxId === 'string' ? data.lastTxId : undefined,
       recentTxIds,
     };
@@ -898,6 +906,7 @@ export function subscribePlayerCloudState(
     balance: number;
     totalEarnings: number;
     customWinRate?: number | null;
+    suspended?: boolean;
   }) => void,
   onTxUpdate: (tx: Transaction) => void,
   onError?: (err: Error) => void
@@ -934,6 +943,7 @@ export function subscribePlayerCloudState(
           typeof data.customWinRate === 'number' && Number.isFinite(data.customWinRate)
             ? Math.min(100, Math.max(0, Math.round(data.customWinRate)))
             : null,
+        suspended: data.suspended === true,
       });
 
       const candidateIds: string[] = [];
@@ -1045,6 +1055,7 @@ export function subscribeAdminCloudData(
                 typeof data.customWinRate === 'number' && Number.isFinite(data.customWinRate)
                   ? Math.min(100, Math.max(0, Math.round(data.customWinRate)))
                   : null,
+              suspended: data.suspended === true,
               joinedAt: String(data.joinedAt || ''),
             } as CloudUserRecord;
           })
@@ -1321,10 +1332,83 @@ export async function adminUpdateFirestoreUserBalance(
   }
 }
 
-export async function adminDeleteFirestoreUser(userId: string): Promise<void> {
+export async function adminSetFirestoreUserSuspended(
+  userId: string,
+  suspended: boolean
+): Promise<void> {
   const safeUid = sanitizeId(userId, 128);
   const path = `users/${safeUid}`;
   try {
+    await updateDoc(doc(db, 'users', safeUid), {
+      suspended,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDeleteFirestoreUser(
+  userId: string,
+  username?: string,
+  phone?: string
+): Promise<void> {
+  const safeUid = sanitizeId(userId, 128);
+  const path = `users/${safeUid}`;
+  try {
+    let resolvedUsername = username ? normalizeRegistrationUsername(username) : '';
+    let resolvedPhone = phone ? phone.trim() : '';
+
+    if (!resolvedUsername) {
+      try {
+        const userSnap = await getDoc(doc(db, 'users', safeUid));
+        if (userSnap.exists()) {
+          resolvedUsername = normalizeRegistrationUsername(String(userSnap.data().username || ''));
+        }
+      } catch {
+        // continue deletion even if pre-read fails
+      }
+    }
+
+    if (!resolvedPhone) {
+      try {
+        const privSnap = await getDoc(doc(db, 'users', safeUid, 'private', 'info'));
+        if (privSnap.exists()) {
+          resolvedPhone = String(privSnap.data().phone || '').trim();
+        }
+      } catch {
+        // continue deletion even if pre-read fails
+      }
+    }
+
+    if (resolvedUsername) {
+      try {
+        const unameKey = await getUsernameLookupKey(resolvedUsername);
+        const unameRef = doc(db, 'usernames', unameKey);
+        const unameSnap = await getDoc(unameRef);
+        if (unameSnap.exists() && String(unameSnap.data().uid || '') === safeUid) {
+          await deleteDoc(unameRef);
+        }
+      } catch {
+        // ignore if lookup doc missing or already deleted
+      }
+    }
+
+    if (resolvedPhone) {
+      try {
+        const phoneKey = await getPhoneLookupKey(resolvedPhone);
+        if (phoneKey) {
+          const phoneRef = doc(db, 'phoneLookups', phoneKey);
+          const phoneSnap = await getDoc(phoneRef);
+          if (phoneSnap.exists() && String(phoneSnap.data().uid || '') === safeUid) {
+            await deleteDoc(phoneRef);
+          }
+        }
+      } catch {
+        // ignore if lookup doc missing or already deleted
+      }
+    }
+
     try {
       await deleteDoc(doc(db, 'users', safeUid, 'private', 'info'));
     } catch {

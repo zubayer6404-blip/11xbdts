@@ -13,6 +13,9 @@ import {
   KeyRound,
   RefreshCw,
   X,
+  Ban,
+  UserCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { PaymentMethod } from '../../types';
 import { CloudUserRecord } from '../../services/firestoreSync';
@@ -42,7 +45,8 @@ interface AdminRegistrationsSectionProps {
   onSaveVip: (uid: string) => void;
   onSaveReferral: (uid: string) => void;
   onSaveWinRate: (uid: string, resetToDefault?: boolean) => void;
-  onDeleteUser: (uid: string) => void;
+  onToggleSuspend: (user: CloudUserRecord, suspended: boolean) => Promise<void> | void;
+  onDeleteUser: (user: CloudUserRecord) => Promise<void> | void;
   onResetPassword?: (
     user: CloudUserRecord,
     newPassword: string
@@ -68,13 +72,14 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
   onSaveVip,
   onSaveReferral,
   onSaveWinRate,
+  onToggleSuspend,
   onDeleteUser,
   onResetPassword,
   onSyncAllLogins,
   syncingLogins = false,
 }) => {
   const [search, setSearch] = useState('');
-  const [filterTab, setFilterTab] = useState<'ALL' | 'VIP' | 'REFERRED'>('ALL');
+  const [filterTab, setFilterTab] = useState<'ALL' | 'VIP' | 'REFERRED' | 'SUSPENDED'>('ALL');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [passwordModalUser, setPasswordModalUser] = useState<CloudUserRecord | null>(null);
@@ -82,6 +87,9 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [passwordModalError, setPasswordModalError] = useState('');
   const [passwordModalSaving, setPasswordModalSaving] = useState(false);
+  const [suspendingUid, setSuspendingUid] = useState<string | null>(null);
+  const [deleteConfirmUser, setDeleteConfirmUser] = useState<CloudUserRecord | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
   const [directModal, setDirectModal] = useState<{
     user: CloudUserRecord;
     txType: 'DEPOSIT' | 'WITHDRAW';
@@ -95,11 +103,13 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
 
   const vipCount = users.filter((u) => (u.vipLevel || 1) > 1).length;
   const referredCount = users.filter((u) => Boolean(u.referralCode?.trim())).length;
+  const suspendedCount = users.filter((u) => u.suspended === true).length;
   const totalBalance = users.reduce((sum, u) => sum + (u.balance || 0), 0);
 
   const filtered = users.filter((u) => {
     if (filterTab === 'VIP' && (u.vipLevel || 1) <= 1) return false;
     if (filterTab === 'REFERRED' && !u.referralCode?.trim()) return false;
+    if (filterTab === 'SUSPENDED' && !u.suspended) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -175,6 +185,7 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
                 { id: 'ALL', label: `সকল (${users.length})` },
                 { id: 'VIP', label: `VIP (${vipCount})` },
                 { id: 'REFERRED', label: `রেফার্ড (${referredCount})` },
+                { id: 'SUSPENDED', label: `সাসপেন্ডেড (${suspendedCount})` },
               ] as const
             ).map((tab) => (
               <button
@@ -223,7 +234,14 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
                         : '';
                   const refInput = editReferrals[u.uid] ?? (u.referralCode || '');
                   return (
-                    <tr key={u.uid} className="hover:bg-white/[0.02]">
+                    <tr
+                      key={u.uid}
+                      className={
+                        u.suspended
+                          ? 'bg-rose-500/[0.06] hover:bg-rose-500/[0.1]'
+                          : 'hover:bg-white/[0.02]'
+                      }
+                    >
                       <td className="py-3 px-2 align-top">
                         <button
                           type="button"
@@ -240,7 +258,14 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
                         </button>
                       </td>
                       <td className="py-3 px-2 align-top">
-                        <div className="font-black text-white">{u.username}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-black text-white">{u.username}</span>
+                          {u.suspended && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/35 text-rose-300 text-[10px] font-black leading-none">
+                              সাসপেন্ডেড
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-400">{u.country || '🇧🇩 বাংলাদেশ'}</div>
                       </td>
                       <td className="py-3 px-2 align-top">
@@ -509,14 +534,50 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
                         {u.joinedAt || 'আজ'}
                       </td>
                       <td className="py-3 px-2 align-top text-right">
-                        <button
-                          type="button"
-                          onClick={() => onDeleteUser(u.uid)}
-                          className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>ডিলিট</span>
-                        </button>
+                        <div className="flex flex-col items-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={suspendingUid === u.uid}
+                            onClick={async () => {
+                              setSuspendingUid(u.uid);
+                              try {
+                                await onToggleSuspend(u, !u.suspended);
+                              } finally {
+                                setSuspendingUid((prev) => (prev === u.uid ? null : prev));
+                              }
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                              u.suspended
+                                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/35 text-emerald-300'
+                                : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/35 text-amber-300'
+                            }`}
+                          >
+                            {u.suspended ? (
+                              <>
+                                <UserCheck className="w-3.5 h-3.5" />
+                                <span>
+                                  {suspendingUid === u.uid ? 'সচল হচ্ছে...' : 'আনসাসপেন্ড'}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Ban className="w-3.5 h-3.5" />
+                                <span>
+                                  {suspendingUid === u.uid ? 'হচ্ছে...' : 'সাসপেন্ড'}
+                                </span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setDeleteConfirmUser(u)}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>ডিলিট</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -791,6 +852,84 @@ export const AdminRegistrationsSection: React.FC<AdminRegistrationsSectionProps>
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete User Confirmation Modal */}
+      {deleteConfirmUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className="w-full max-w-sm bg-[#111622] border border-rose-500/40 rounded-2xl p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white">ইউজার ডিলিট নিশ্চিত করুন</h3>
+                  <p className="text-xs text-slate-400">এই কাজটি বাতিল করা যাবে না</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={deletingUser}
+                onClick={() => setDeleteConfirmUser(null)}
+                className="p-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-slate-300 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#0A0E17] border border-white/10 p-3 text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">ইউজারনেম:</span>
+                <span className="font-black text-white">{deleteConfirmUser.username}</span>
+              </div>
+              {deleteConfirmUser.phone && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">মোবাইল:</span>
+                  <span className="font-mono text-slate-200">{deleteConfirmUser.phone}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">বর্তমান ব্যালেন্স:</span>
+                <span className="font-black text-emerald-400 tabular-nums">
+                  ৳{deleteConfirmUser.balance}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-xs text-rose-200/90 leading-relaxed">
+              অ্যাকাউন্টটি ডিলিট করলে ইউজারের প্রোফাইল ও লগইন তথ্য সম্পূর্ণ মুছে যাবে। সাময়িকভাবে বন্ধ রাখতে চাইলে সাসপেন্ড অপশন ব্যবহার করুন।
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingUser}
+                onClick={() => setDeleteConfirmUser(null)}
+                className="px-4 py-2 rounded-xl bg-white/8 hover:bg-white/15 text-slate-300 font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={deletingUser}
+                onClick={async () => {
+                  setDeletingUser(true);
+                  try {
+                    await onDeleteUser(deleteConfirmUser);
+                    setDeleteConfirmUser(null);
+                  } finally {
+                    setDeletingUser(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deletingUser ? 'ডিলিট হচ্ছে...' : 'হ্যাঁ, ডিলিট করুন'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

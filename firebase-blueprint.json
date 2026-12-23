@@ -57,6 +57,10 @@
           "type": "number",
           "description": "Optional admin-controlled per-user win rate override percentage (0 to 100)"
         },
+        "suspended": {
+          "type": "boolean",
+          "description": "Optional admin-controlled flag temporarily suspending user login and activity"
+        },
         "lastTxId": {
           "type": "string",
           "description": "Latest atomic transaction ID linked to user balance mutation",

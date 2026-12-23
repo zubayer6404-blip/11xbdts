@@ -52,6 +52,7 @@ import {
   adminUpdateFirestoreUserVipLevel,
   adminUpdateFirestoreUserReferralCode,
   adminUpdateFirestoreUserWinRate,
+  adminSetFirestoreUserSuspended,
   adminDeleteFirestoreUser,
   adminUpdateFirestoreTxStatus,
   adminApproveDepositInFirestore,
@@ -80,6 +81,7 @@ import {
   adminUpdateUserVipLevel,
   adminUpdateUserReferralCode,
   adminUpdateUserWinRate,
+  adminUpdateUserSuspended,
   adminUpdateUserPassword,
   adminDeleteUserAccount,
   getStoredSupportTickets,
@@ -156,6 +158,7 @@ function readLocalUsersAsAdminRecords(): CloudUserRecord[] {
     lossCount: profile.lossCount,
     vipLevel: profile.vipLevel,
     referralCode: profile.referralCode,
+    suspended: profile.suspended === true,
     joinedAt: profile.joinedAt,
   }));
 }
@@ -572,6 +575,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       phone: cu.phone || existingLocal?.phone || '',
       password: cu.password || existingLocal?.password,
       referralCode: cu.referralCode || existingLocal?.referralCode,
+      suspended: cu.suspended === true,
     });
   }
   const displayedUsers = Array.from(mergedUsersMap.values());
@@ -816,18 +820,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  const handleDeleteUser = async (uid: string) => {
+  const handleToggleUserSuspend = async (user: CloudUserRecord, suspended: boolean) => {
     try {
-      await adminDeleteFirestoreUser(uid);
-      adminDeleteUserAccount(uid);
+      await adminSetFirestoreUserSuspended(user.uid, suspended);
+      adminUpdateUserSuspended(user.uid, suspended);
+      updateCachedUserField(user.uid, (u) => ({ ...u, suspended }));
+      refreshLocalUsers();
+      playSuccessSound();
+      setStatusMsg(
+        suspended
+          ? `"${user.username}" অ্যাকাউন্টটি সাময়িকভাবে সাসপেন্ড করা হয়েছে।`
+          : `"${user.username}" অ্যাকাউন্টটি পুনরায় সচল (আনসাসপেন্ড) করা হয়েছে।`
+      );
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(
+        err instanceof Error
+          ? err.message
+          : suspended
+            ? 'সাসপেন্ড করতে সমস্যা হয়েছে।'
+            : 'আনসাসপেন্ড করতে সমস্যা হয়েছে।'
+      );
+    }
+  };
+
+  const handleDeleteUser = async (user: CloudUserRecord) => {
+    try {
+      await adminDeleteFirestoreUser(user.uid, user.username, user.phone);
+      adminDeleteUserAccount(user.uid);
       setCloudUsers((prev) => {
-        const next = prev.filter((u) => u.uid !== uid);
+        const next = prev.filter((u) => u.uid !== user.uid);
         saveCachedAdminCloudUsers(next);
         return next;
       });
       refreshLocalUsers();
       playSuccessSound();
-      setStatusMsg('ইউজার অ্যাকাউন্ট ডিলিট করা হয়েছে।');
+      setStatusMsg(`"${user.username}" অ্যাকাউন্টটি স্থায়ীভাবে ডিলিট করা হয়েছে।`);
     } catch (err) {
       playErrorSound();
       setStatusMsg(err instanceof Error ? err.message : 'ডিলিট ব্যর্থ হয়েছে।');
@@ -1691,6 +1719,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               onSaveVip={handleSaveVip}
               onSaveReferral={handleSaveUserReferral}
               onSaveWinRate={handleSaveUserWinRate}
+              onToggleSuspend={handleToggleUserSuspend}
               onDeleteUser={handleDeleteUser}
               onResetPassword={handleResetUserPassword}
               onSyncAllLogins={handleSyncLocal}

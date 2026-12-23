@@ -66,6 +66,7 @@ service cloud.firestore {
         'vipLevel',
         'referralCode',
         'customWinRate',
+        'suspended',
         'lastTxId',
         'recentTxIds',
         'joinedAt',
@@ -83,6 +84,7 @@ service cloud.firestore {
       data.vipLevel is number && data.vipLevel >= 1 && data.vipLevel <= 100 &&
       (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() <= 32)) &&
       (!('customWinRate' in data) || (data.customWinRate is number && data.customWinRate >= 0 && data.customWinRate <= 100)) &&
+      (!('suspended' in data) || data.suspended is bool) &&
       (!('lastTxId' in data) || (isValidId(data.lastTxId) && data.lastTxId.size() <= 64)) &&
       (!('recentTxIds' in data) || (
         data.recentTxIds is list &&
@@ -702,6 +704,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             !('customWinRate' in incoming()) &&
+            !('suspended' in incoming()) &&
             incoming().totalEarnings == 0 &&
             incoming().totalBetsCount == 0 &&
             incoming().winsCount == 0 &&

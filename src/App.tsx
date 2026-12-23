@@ -245,6 +245,7 @@ export default function App() {
   effectiveGamesRef.current = effectiveGames;
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [sessionNotice, setSessionNotice] = useState<string>('');
 
   const persistVipState = (next: boolean) => {
     setVipUnlocked(next);
@@ -307,7 +308,30 @@ export default function App() {
       user.id,
       pendingIds,
       (cloud) => {
-        if (!cloud.exists) return;
+        if (!cloud.exists) {
+          saveUser(null);
+          setUser(null);
+          persistVipState(false);
+          setSessionNotice(
+            isEn
+              ? 'This account is no longer available. Please contact support.'
+              : 'এই অ্যাকাউন্টটি আর সক্রিয় নেই। বিস্তারিত জানতে সাপোর্টে যোগাযোগ করুন।'
+          );
+          navigateTo('login');
+          return;
+        }
+        if (cloud.suspended) {
+          saveUser(null);
+          setUser(null);
+          persistVipState(false);
+          setSessionNotice(
+            isEn
+              ? 'Your account has been temporarily suspended by admin. Please contact support.'
+              : 'আপনার অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে সাসপেন্ড করা হয়েছে। বিস্তারিত জানতে সাপোর্টে যোগাযোগ করুন।'
+          );
+          navigateTo('login');
+          return;
+        }
         setUser((prev) => {
           if (!prev || prev.id !== user.id) return prev;
           const nextCustomWr =
@@ -317,7 +341,8 @@ export default function App() {
           if (
             prev.balance === cloud.balance &&
             prev.totalEarnings === cloud.totalEarnings &&
-            prevCustomWr === nextCustomWr
+            prevCustomWr === nextCustomWr &&
+            Boolean(prev.suspended) === Boolean(cloud.suspended)
           ) {
             return prev;
           }
@@ -326,6 +351,7 @@ export default function App() {
             balance: cloud.balance,
             totalEarnings: Math.max(prev.totalEarnings, cloud.totalEarnings),
             customWinRate: nextCustomWr,
+            suspended: false,
           };
         });
       },
@@ -808,6 +834,19 @@ export default function App() {
               }`
         }
       >
+        {sessionNotice && (
+          <div className="max-w-xl mx-auto rounded-2xl bg-rose-950/85 border border-rose-500/45 px-4 py-3 text-xs sm:text-sm font-bold text-rose-100 flex items-start justify-between gap-3 shadow-lg">
+            <span>{sessionNotice}</span>
+            <button
+              type="button"
+              onClick={() => setSessionNotice('')}
+              className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-rose-100 text-xs font-black cursor-pointer shrink-0"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         {/* HOME PAGE (/) — 10 Popular Casual Games + Quiz Switcher (Hidden Games Invisible Unless Unlocked) */}
         {activeTab === 'home' && (
           <>
@@ -1006,10 +1045,23 @@ export default function App() {
               try {
                 const latest = await fetchPlayerProfileFromFirestore(loggedUser.id);
                 if (latest && latest.exists) {
+                  if (latest.suspended) {
+                    saveUser(null);
+                    setUser(null);
+                    persistVipState(false);
+                    setSessionNotice(
+                      isEn
+                        ? 'Your account has been temporarily suspended by admin. Please contact support.'
+                        : 'আপনার অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে সাসপেন্ড করা হয়েছে। বিস্তারিত জানতে সাপোর্টে যোগাযোগ করুন।'
+                    );
+                    navigateTo('login');
+                    return;
+                  }
                   finalUser = {
                     ...loggedUser,
                     balance: latest.balance,
                     totalEarnings: Math.max(loggedUser.totalEarnings, latest.totalEarnings),
+                    suspended: false,
                   };
                   const txIds = [
                     ...(latest.recentTxIds || []),
@@ -1025,6 +1077,7 @@ export default function App() {
               } catch {
                 // fallback to returned profile
               }
+              setSessionNotice('');
               saveUser(finalUser, { remember: Boolean(submittedCreds?.alreadySaved) });
               setUser(finalUser);
               if (submittedCreds && !submittedCreds.alreadySaved) {

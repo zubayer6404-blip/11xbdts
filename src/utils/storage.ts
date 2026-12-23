@@ -426,6 +426,21 @@ export function adminUpdateUserWinRate(userId: string, customWinRate: number | n
   }
 }
 
+export function adminUpdateUserSuspended(userId: string, suspended: boolean): void {
+  const records = getAllAccountRecords();
+  const idx = records.findIndex((r) => r.profile.id === userId);
+  if (idx !== -1) {
+    records[idx] = {
+      ...records[idx],
+      profile: {
+        ...records[idx].profile,
+        suspended,
+      },
+    };
+    saveAllAccountRecords(records);
+  }
+}
+
 export function adminUpdateUserPassword(userId: string, newPassword: string): void {
   const cleanPass = newPassword.slice(0, 128);
   if (!cleanPass) return;

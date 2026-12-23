@@ -14,6 +14,7 @@ export interface UserProfile {
   freeSpinAvailable?: boolean;
   referralCode?: string;
   customWinRate?: number | null;
+  suspended?: boolean;
 }
 
 export type TransactionType =

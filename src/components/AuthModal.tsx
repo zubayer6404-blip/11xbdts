@@ -243,6 +243,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             setLoading(false);
             return;
           }
+          if (cloudLogin.status === 'SUSPENDED') {
+            playErrorSound();
+            setErrorMsg(
+              isEn
+                ? 'Your account has been temporarily suspended by admin. Please contact support.'
+                : 'আপনার অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে সাসপেন্ড করা হয়েছে। বিস্তারিত জানতে সাপোর্টে যোগাযোগ করুন।'
+            );
+            setLoading(false);
+            return;
+          }
           if (cloudLogin.status === 'OK') {
             loggedUser = cloudLogin.profile;
             registerAccountRecord(loggedUser, password);
@@ -277,6 +287,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             setLoading(false);
             return;
           }
+          if (existingAccount.profile.suspended) {
+            playErrorSound();
+            setErrorMsg(
+              isEn
+                ? 'Your account has been temporarily suspended by admin. Please contact support.'
+                : 'আপনার অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে সাসপেন্ড করা হয়েছে। বিস্তারিত জানতে সাপোর্টে যোগাযোগ করুন।'
+            );
+            setLoading(false);
+            return;
+          }
           loggedUser = existingAccount.profile;
 
           if (!cloudFailed) {
@@ -284,6 +304,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               const cloudLatest = await fetchPlayerProfileFromFirestore(loggedUser.id);
               if (!cloudLatest || !cloudLatest.exists) {
                 await registerPlayerInFirestore(loggedUser, password);
+              } else if (cloudLatest.suspended) {
+                playErrorSound();
+                setErrorMsg(
+                  isEn
+                    ? 'Your account has been temporarily suspended by admin. Please contact support.'
+                    : 'আপনার অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে সাসপেন্ড করা হয়েছে। বিস্তারিত জানতে সাপোর্টে যোগাযোগ করুন।'
+                );
+                setLoading(false);
+                return;
               } else {
                 loggedUser = {
                   ...loggedUser,
