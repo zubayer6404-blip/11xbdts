@@ -8,7 +8,9 @@ import {
   AffiliateRequestItem,
 } from '../types';
 
-const USER_KEY = '11xbdts_user_session_v3';
+const USER_KEY = '11xbdts_user_session_v4';
+const USER_REMEMBER_KEY = '11xbdts_user_session_remember_v4';
+const LEGACY_USER_KEYS = ['11xbdts_user_session_v3', 'halal_play_user_session_v3'];
 const SAVED_LOGIN_KEY = '11xbdts_saved_login_v1';
 const ACCOUNTS_KEY = '11xbdts_accounts_v1';
 const TRANSACTIONS_KEY = '11xbdts_transactions_v3';
@@ -118,24 +120,65 @@ export const DEFAULT_BETTING_USER: UserProfile = {
 
 export const INITIAL_TRANSACTIONS: Transaction[] = [];
 
+function clearLegacyUserSessions(): void {
+  try {
+    for (const key of LEGACY_USER_KEYS) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function getStoredUser(): UserProfile | null {
   try {
-    const raw = readMigratedItem(USER_KEY, 'halal_play_user_session_v3');
-    if (!raw) return null;
-    return JSON.parse(raw);
+    clearLegacyUserSessions();
+    const sessionRaw = sessionStorage.getItem(USER_KEY);
+    if (sessionRaw) {
+      return JSON.parse(sessionRaw);
+    }
+    if (localStorage.getItem(USER_REMEMBER_KEY) === '1') {
+      const persistedRaw = localStorage.getItem(USER_KEY);
+      if (persistedRaw) {
+        sessionStorage.setItem(USER_KEY, persistedRaw);
+        return JSON.parse(persistedRaw);
+      }
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-export function saveUser(user: UserProfile | null): void {
+export function saveUser(
+  user: UserProfile | null,
+  options?: { remember?: boolean }
+): void {
   try {
-    if (user) {
-      localStorage.setItem(USER_KEY, JSON.stringify(user));
+    clearLegacyUserSessions();
+    if (!user) {
+      sessionStorage.removeItem(USER_KEY);
+      localStorage.removeItem(USER_KEY);
+      localStorage.removeItem(USER_REMEMBER_KEY);
+      return;
+    }
+
+    const serialized = JSON.stringify(user);
+    sessionStorage.setItem(USER_KEY, serialized);
+
+    const shouldPersist =
+      options?.remember !== undefined
+        ? options.remember
+        : localStorage.getItem(USER_REMEMBER_KEY) === '1';
+
+    if (shouldPersist) {
+      localStorage.setItem(USER_KEY, serialized);
+      localStorage.setItem(USER_REMEMBER_KEY, '1');
     } else {
       localStorage.removeItem(USER_KEY);
+      localStorage.removeItem(USER_REMEMBER_KEY);
     }
-    localStorage.removeItem('halal_play_user_session_v3');
   } catch (e) {
     console.error('Failed to save user', e);
   }

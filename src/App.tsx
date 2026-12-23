@@ -1025,6 +1025,7 @@ export default function App() {
               } catch {
                 // fallback to returned profile
               }
+              saveUser(finalUser, { remember: Boolean(submittedCreds?.alreadySaved) });
               setUser(finalUser);
               if (submittedCreds && !submittedCreds.alreadySaved) {
                 const existingSaved = getSavedLoginCredentials();
@@ -1063,6 +1064,7 @@ export default function App() {
             onBackHome={() => navigateTo('home')}
             onGoLogin={() => navigateTo('login')}
             onRegisterSuccess={(newUser, regPassword, bonusTx) => {
+              saveUser(newUser, { remember: false });
               setUser(newUser);
               if (bonusTx) {
                 setTransactions((prev) => [bonusTx, ...prev]);
