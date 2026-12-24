@@ -32,11 +32,13 @@ interface AdminAuthGateProps {
   wrongEmailSignedIn?: string | null;
   statusMsg?: string;
   unauthorizedHost?: string;
+  popupIssue?: boolean;
   storedCreds: StoredAdminPanelCredentials | null;
   adminEmail?: string | null;
   pendingLogin?: { username: string; password: string } | null;
   onClearPendingLogin?: () => void;
   onRequestGoogleAuth: (pending?: { username: string; password: string }) => Promise<void>;
+  onRequestGoogleRedirect?: () => Promise<void>;
   onCredentialsSaved: (creds: StoredAdminPanelCredentials) => void;
   onUnlocked: () => void;
   onBackHome: () => void;
@@ -52,11 +54,13 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   wrongEmailSignedIn = null,
   statusMsg = '',
   unauthorizedHost = '',
+  popupIssue = false,
   storedCreds,
   adminEmail,
   pendingLogin = null,
   onClearPendingLogin,
   onRequestGoogleAuth,
+  onRequestGoogleRedirect,
   onCredentialsSaved,
   onUnlocked,
   onBackHome,
@@ -376,6 +380,20 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
                   </a>
                 </div>
               )}
+              {popupIssue && onRequestGoogleRedirect && !isCloudAdminVerified && (
+                <div className="pt-2 border-t border-rose-200/70">
+                  <button
+                    type="button"
+                    disabled={loadingGoogleAuth}
+                    onClick={() => void onRequestGoogleRedirect()}
+                    className="w-full py-2.5 px-3 rounded-lg bg-[#1e293b] hover:bg-[#0f172a] disabled:opacity-60 text-white font-bold text-xs cursor-pointer transition"
+                  >
+                    {loadingGoogleAuth
+                      ? 'সাইন-ইন শুরু হচ্ছে...'
+                      : 'পপআপ ছাড়া একই ট্যাবে সাইন-ইন করুন'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -509,9 +527,21 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
                   Forgot Password? (পাসওয়ার্ড ফরগেট)
                 </button>
                 {!isCloudAdminVerified && (
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    নতুন ডিভাইসে প্রথমবার নিরাপত্তার জন্য একবার মালিকের জিমেইল যাচাই হবে।
-                  </p>
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      নতুন ডিভাইসে প্রথমবার নিরাপত্তার জন্য একবার মালিকের জিমেইল যাচাই হবে।
+                    </p>
+                    {onRequestGoogleRedirect && !popupIssue && (
+                      <button
+                        type="button"
+                        disabled={loadingGoogleAuth}
+                        onClick={() => void onRequestGoogleRedirect()}
+                        className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer disabled:opacity-60"
+                      >
+                        পপআপ কাজ না করলে একই ট্যাবে যাচাই করুন
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </form>

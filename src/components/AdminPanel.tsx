@@ -17,7 +17,13 @@ import {
   Video,
   ExternalLink,
 } from 'lucide-react';
-import { User as FirebaseUser, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  User as FirebaseUser,
+  getRedirectResult,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+} from 'firebase/auth';
 import {
   Transaction,
   SupportTicket,
@@ -209,6 +215,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [unauthorizedHost, setUnauthorizedHost] = useState<string>('');
+  const [popupIssue, setPopupIssue] = useState<boolean>(false);
   const [pendingLogin, setPendingLogin] = useState<{ username: string; password: string } | null>(
     null
   );
@@ -564,10 +571,43 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     };
   }, [authReady, isAdminVerified, isPanelUnlocked]);
 
+  useEffect(() => {
+    let active = true;
+    getRedirectResult(auth)
+      .then((res) => {
+        if (active && res?.user) {
+          setPopupIssue(false);
+          setStatusMsg('');
+          playSuccessSound();
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const code =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        const message = err instanceof Error ? err.message : '';
+        if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
+          const host = typeof window !== 'undefined' ? window.location.hostname : '';
+          setUnauthorizedHost(host);
+          setStatusMsg(
+            `এই ডোমেইনটি (${host}) এখনো Firebase-এ অনুমোদিত নয়। নিচের বাটন থেকে ডোমেইনটি কপি করে Firebase Authorized Domains-এ যুক্ত করুন।`
+          );
+        } else if (code) {
+          setStatusMsg(message || 'সাইন ইন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleGoogleLogin = async (pending?: { username: string; password: string }) => {
     setLoadingAuth(true);
     setStatusMsg('');
     setUnauthorizedHost('');
+    setPopupIssue(false);
     if (pending) {
       setPendingLogin(pending);
     }
@@ -590,15 +630,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         setStatusMsg(
           `এই ডোমেইনটি (${host}) এখনো Firebase-এ অনুমোদিত নয়। নিচের বাটন থেকে ডোমেইনটি কপি করে Firebase Authorized Domains-এ যুক্ত করুন।`
         );
-      } else if (code === 'auth/popup-blocked') {
-        setStatusMsg('ব্রাউজারে পপআপ ব্লক করা হয়েছে। পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।');
-      } else if (code === 'auth/popup-closed-by-user') {
-        setStatusMsg('সাইন-ইন পপআপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন।');
+      } else if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        setPopupIssue(true);
+        setStatusMsg(
+          code === 'auth/popup-blocked'
+            ? 'ব্রাউজারে পপআপ ব্লক করা হয়েছে। নিচের "পপআপ ছাড়া একই ট্যাবে সাইন-ইন করুন" বাটনে চাপুন।'
+            : 'এই ব্রাউজারে সাইন-ইন পপআপ বন্ধ হয়ে গেছে। নিচের "পপআপ ছাড়া একই ট্যাবে সাইন-ইন করুন" বাটনে চাপুন (অথবা Chrome/Safari-তে খুলুন)।'
+        );
       } else {
         setStatusMsg(message || 'সাইন ইন ব্যর্থ হয়েছে।');
       }
     } finally {
       setLoadingAuth(false);
+    }
+  };
+
+  const handleGoogleRedirectLogin = async () => {
+    setLoadingAuth(true);
+    setStatusMsg('');
+    setUnauthorizedHost('');
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err: unknown) {
+      setLoadingAuth(false);
+      playErrorSound();
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const message = err instanceof Error ? err.message : '';
+      if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setUnauthorizedHost(host);
+        setStatusMsg(
+          `এই ডোমেইনটি (${host}) এখনো Firebase-এ অনুমোদিত নয়। নিচের বাটন থেকে ডোমেইনটি কপি করে Firebase Authorized Domains-এ যুক্ত করুন।`
+        );
+      } else {
+        setStatusMsg(message || 'রিডাইরেক্ট সাইন-ইন শুরু করা যায়নি।');
+      }
     }
   };
 
@@ -1613,11 +1687,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         wrongEmailSignedIn={firebaseUser && !isAdminVerified ? firebaseUser.email : null}
         statusMsg={statusMsg}
         unauthorizedHost={unauthorizedHost}
+        popupIssue={popupIssue}
         storedCreds={panelCreds}
         adminEmail={firebaseUser?.email}
         pendingLogin={pendingLogin}
         onClearPendingLogin={() => setPendingLogin(null)}
         onRequestGoogleAuth={handleGoogleLogin}
+        onRequestGoogleRedirect={handleGoogleRedirectLogin}
         onCredentialsSaved={(creds) => setPanelCreds(creds)}
         onUnlocked={() => setIsPanelUnlocked(true)}
         onBackHome={onBackHome}
