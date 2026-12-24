@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import { ArrowLeft, ChevronDown, Gamepad2, HelpCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ChevronDown, ExternalLink, Gamepad2, HelpCircle } from 'lucide-react';
 import {
   UserProfile,
   Transaction,
@@ -246,6 +246,21 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [sessionNotice, setSessionNotice] = useState<string>('');
+  const [showMoreGamesWarning, setShowMoreGamesWarning] = useState<boolean>(false);
+
+  const safeMoreGamesUrl = React.useMemo(() => {
+    const trimmed = (siteSettings.mainSiteUrl || '').trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : 'https://11xbdt.live/';
+  }, [siteSettings.mainSiteUrl]);
+
+  useEffect(() => {
+    if (!showMoreGamesWarning) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMoreGamesWarning(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showMoreGamesWarning]);
 
   const persistVipState = (next: boolean) => {
     setVipUnlocked(next);
@@ -915,7 +930,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      navigateTo('more-games');
+                      setShowMoreGamesWarning(true);
                     }}
                     className="px-7 py-3 rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm shadow-md shadow-amber-500/20 flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
                   >
@@ -1239,6 +1254,9 @@ export default function App() {
                 )
               );
             }}
+            onDeleteTransaction={(txId) => {
+              setTransactions((prev) => prev.filter((t) => t.id !== txId));
+            }}
             onApproveDepositCredit={(txId, targetUserId, approvedAmount, newBalance, newTitle) => {
               setTransactions((prev) =>
                 prev.map((t) =>
@@ -1308,6 +1326,63 @@ export default function App() {
         }}
         onDismiss={() => setPendingSaveCreds(null)}
       />
+
+      {/* 7. 18+ Warning Popup for More Games */}
+      {showMoreGamesWarning && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="more-games-18-title"
+          onClick={() => setShowMoreGamesWarning(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-[#111622] border border-amber-400/35 rounded-2xl p-6 shadow-2xl shadow-black/60 text-center space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-col items-center gap-3">
+              <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-400">
+                <AlertTriangle className="w-7 h-7" />
+              </div>
+              <div className="px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-black tracking-wide">
+                18+ ONLY
+              </div>
+              <h2
+                id="more-games-18-title"
+                className="text-lg font-black text-white"
+              >
+                {isEn ? 'Age Verification Notice' : 'সতর্কবার্তা (18+)'}
+              </h2>
+            </div>
+
+            <p className="text-sm text-slate-200 leading-relaxed">
+              {isEn
+                ? 'This is a betting site game. Strictly for adults (18+) only. Do you want to continue to the game site?'
+                : 'এটি একটি বেটিং সাইট গেম। শুধুমাত্র প্রাপ্তবয়স্কদের জন্য (18+)। আপনি কি ভেতরে প্রবেশ করতে চান?'}
+            </p>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowMoreGamesWarning(false)}
+                className="h-11 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-slate-200 font-bold text-sm cursor-pointer transition-colors"
+              >
+                {isEn ? 'Go Back' : 'ফিরে যান'}
+              </button>
+              <a
+                href={safeMoreGamesUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setShowMoreGamesWarning(false)}
+                className="h-11 rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 transition-all"
+              >
+                <span>{isEn ? 'Enter (18+)' : 'প্রবেশ করুন'}</span>
+                <ExternalLink className="w-4 h-4" />
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

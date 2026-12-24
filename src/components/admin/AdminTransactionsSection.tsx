@@ -9,6 +9,7 @@ import {
   Send,
   PlusCircle,
   MinusCircle,
+  Trash2,
 } from 'lucide-react';
 import { Transaction, SiteSettings, PaymentMethod } from '../../types';
 import { CloudUserRecord } from '../../services/firestoreSync';
@@ -31,6 +32,8 @@ interface AdminTransactionsSectionProps {
   processingTxId: string | null;
   onApproveTx: (tx: Transaction) => void;
   onRejectTx: (tx: Transaction) => void;
+  onChangeTxStatus: (tx: Transaction, nextStatus: 'PENDING' | 'COMPLETED' | 'REJECTED') => void;
+  onDeleteTx: (tx: Transaction) => void;
   onDirectTransaction: (payload: DirectTxPayload) => Promise<{ ok: boolean; error?: string }>;
 }
 
@@ -42,11 +45,14 @@ export const AdminTransactionsSection: React.FC<AdminTransactionsSectionProps> =
   processingTxId,
   onApproveTx,
   onRejectTx,
+  onChangeTxStatus,
+  onDeleteTx,
   onDirectTransaction,
 }) => {
   const [filter, setFilter] = useState<TxFilter>('ALL');
   const [search, setSearch] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [directUserId, setDirectUserId] = useState<string>('');
   const [directAmount, setDirectAmount] = useState<string>('');
@@ -196,7 +202,11 @@ export const AdminTransactionsSection: React.FC<AdminTransactionsSectionProps> =
                     <div>
                       <div className="text-[10px] font-bold text-slate-400">ইউজার</div>
                       <div className="font-black text-white truncate">
-                        {usr?.username || 'Player'}
+                        {usr ? (
+                          usr.username
+                        ) : (
+                          <span className="text-amber-300">মুছে ফেলা / অজানা ইউজার</span>
+                        )}
                       </div>
                       <div className="text-[10px] text-slate-500 font-mono truncate">
                         ID: {tx.userId.slice(0, 12)}
@@ -259,7 +269,7 @@ export const AdminTransactionsSection: React.FC<AdminTransactionsSectionProps> =
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       disabled={isProcessing}
@@ -278,6 +288,38 @@ export const AdminTransactionsSection: React.FC<AdminTransactionsSectionProps> =
                       <X className="w-4 h-4" />
                       <span>বাতিল করুন</span>
                     </button>
+                    {confirmDeleteId === `q_${tx.id}` ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isProcessing}
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            onDeleteTx(tx);
+                          }}
+                          className="px-2.5 h-10 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] cursor-pointer whitespace-nowrap"
+                        >
+                          মুছুন
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2.5 h-10 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 font-bold text-[11px] cursor-pointer"
+                        >
+                          না
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isProcessing}
+                        onClick={() => setConfirmDeleteId(`q_${tx.id}`)}
+                        title="রিকোয়েস্টটি ডিলিট করুন"
+                        className="h-10 w-10 rounded-xl bg-white/5 hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/35 text-slate-400 hover:text-rose-300 inline-flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -566,7 +608,13 @@ export const AdminTransactionsSection: React.FC<AdminTransactionsSectionProps> =
                         </button>
                       </td>
                       <td className="py-3 px-2 align-top">
-                        <div className="font-black text-white">{usr?.username || 'Player'}</div>
+                        <div className="font-black text-white">
+                          {usr ? (
+                            usr.username
+                          ) : (
+                            <span className="text-amber-300">মুছে ফেলা / অজানা ইউজার</span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-400 font-mono">
                           ID: {tx.userId.slice(0, 12)}
                         </div>
@@ -628,23 +676,34 @@ export const AdminTransactionsSection: React.FC<AdminTransactionsSectionProps> =
                         {tx.date}
                       </td>
                       <td className="py-3 px-2 align-top">
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded text-[11px] font-bold ${
+                        <select
+                          aria-label="স্ট্যাটাস পরিবর্তন"
+                          disabled={processingTxId === tx.id}
+                          value={tx.status}
+                          onChange={(e) =>
+                            onChangeTxStatus(
+                              tx,
+                              e.target.value as 'PENDING' | 'COMPLETED' | 'REJECTED'
+                            )
+                          }
+                          className={`px-2 py-1 rounded text-[11px] font-bold border outline-none cursor-pointer disabled:opacity-50 ${
                             tx.status === 'COMPLETED'
-                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/25'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/25'
                               : tx.status === 'REJECTED'
-                                ? 'bg-rose-500/15 text-rose-300 border border-rose-400/25'
-                                : 'bg-amber-500/15 text-amber-300 border border-amber-400/25'
+                                ? 'bg-rose-500/15 text-rose-300 border-rose-400/25'
+                                : 'bg-amber-500/15 text-amber-300 border-amber-400/25'
                           }`}
                         >
-                          {tx.status === 'COMPLETED'
-                            ? isDeposit
-                              ? 'অনুমোদিত'
-                              : 'পরিশোধিত'
-                            : tx.status === 'REJECTED'
-                              ? 'বাতিল'
-                              : 'অপেক্ষমান'}
-                        </span>
+                          <option value="PENDING" className="bg-[#0A0E17] text-amber-300">
+                            অপেক্ষমান
+                          </option>
+                          <option value="COMPLETED" className="bg-[#0A0E17] text-emerald-300">
+                            {isDeposit ? 'অনুমোদিত' : 'পরিশোধিত'}
+                          </option>
+                          <option value="REJECTED" className="bg-[#0A0E17] text-rose-300">
+                            বাতিল
+                          </option>
+                        </select>
                       </td>
                       <td className="py-3 px-2 align-top text-right">
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
@@ -670,6 +729,39 @@ export const AdminTransactionsSection: React.FC<AdminTransactionsSectionProps> =
                                 <span>{isDeposit ? 'বাতিল' : 'বাতিল ও রিফান্ড'}</span>
                               </button>
                             </>
+                          )}
+                          {confirmDeleteId === tx.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={processingTxId === tx.id}
+                                onClick={() => {
+                                  setConfirmDeleteId(null);
+                                  onDeleteTx(tx);
+                                }}
+                                className="px-2 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] cursor-pointer whitespace-nowrap"
+                              >
+                                নিশ্চিত?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 font-bold text-[11px] cursor-pointer"
+                              >
+                                না
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={processingTxId === tx.id}
+                              onClick={() => setConfirmDeleteId(tx.id)}
+                              className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/35 text-slate-400 hover:text-rose-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                              title="লেনদেনটি স্থায়ীভাবে ডিলিট করুন"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>ডিলিট</span>
+                            </button>
                           )}
                         </div>
                       </td>

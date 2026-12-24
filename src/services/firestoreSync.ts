@@ -1501,7 +1501,11 @@ export async function adminApproveDepositInFirestore(
   userId: string,
   approvedAmount: number,
   newTitle: string
-): Promise<{ status: 'APPROVED'; newBalance: number | null } | { status: 'ALREADY_PROCESSED' }> {
+): Promise<
+  | { status: 'APPROVED'; newBalance: number | null }
+  | { status: 'ALREADY_PROCESSED' }
+  | { status: 'NOT_FOUND' }
+> {
   const safeTxId = sanitizeId(txId, 64);
   const safeUid = sanitizeId(userId, 128);
   const txRef = doc(db, 'transactions', safeTxId);
@@ -1511,7 +1515,10 @@ export async function adminApproveDepositInFirestore(
   try {
     return await runTransaction(db, async (trx) => {
       const txSnap = await trx.get(txRef);
-      if (!txSnap.exists() || txSnap.data().status !== 'PENDING') {
+      if (!txSnap.exists()) {
+        return { status: 'NOT_FOUND' as const };
+      }
+      if (txSnap.data().status !== 'PENDING') {
         return { status: 'ALREADY_PROCESSED' as const };
       }
 
@@ -1539,6 +1546,43 @@ export async function adminApproveDepositInFirestore(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `transactions/${safeTxId}`);
+  }
+}
+
+export async function adminForceUpdateTxStatusInFirestore(
+  txId: string,
+  status: 'PENDING' | 'COMPLETED' | 'REJECTED',
+  newTitle?: string
+): Promise<'UPDATED' | 'NOT_FOUND'> {
+  const safeId = sanitizeId(txId, 64);
+  const txRef = doc(db, 'transactions', safeId);
+  try {
+    const snap = await getDoc(txRef);
+    if (!snap.exists()) {
+      return 'NOT_FOUND';
+    }
+    const payload: Record<string, unknown> = {
+      status,
+      updatedAt: serverTimestamp(),
+    };
+    if (newTitle && newTitle.trim()) {
+      payload.title = clampStr(newTitle, 160);
+    }
+    await updateDoc(txRef, payload);
+    return 'UPDATED';
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `transactions/${safeId}`);
+    return 'NOT_FOUND';
+  }
+}
+
+export async function adminDeleteTransactionInFirestore(txId: string): Promise<void> {
+  const safeId = sanitizeId(txId, 64);
+  const path = `transactions/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'transactions', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

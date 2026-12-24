@@ -52,6 +52,8 @@ import {
   adminDeleteFirestoreUser,
   adminUpdateFirestoreTxStatus,
   adminApproveDepositInFirestore,
+  adminForceUpdateTxStatusInFirestore,
+  adminDeleteTransactionInFirestore,
   adminRejectWithdrawInFirestore,
   adminDirectTransactionInFirestore,
   syncPlayerToFirestore,
@@ -126,10 +128,11 @@ interface AdminPanelProps {
   onSyncCurrentUserBalance: (targetId: string, newBalance: number) => void;
   onUpdateTransactionStatus: (
     txId: string,
-    status: 'COMPLETED' | 'REJECTED',
+    status: 'PENDING' | 'COMPLETED' | 'REJECTED',
     approvedAmount?: number,
     newTitle?: string
   ) => void;
+  onDeleteTransaction?: (txId: string) => void;
   onApproveDepositCredit: (
     txId: string,
     targetUserId: string,
@@ -170,6 +173,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateSiteSettings,
   onSyncCurrentUserBalance,
   onUpdateTransactionStatus,
+  onDeleteTransaction,
   onApproveDepositCredit,
   onDirectTransactionApplied,
   onBackHome,
@@ -685,7 +689,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const updateCachedTx = (
     txId: string,
-    status: 'COMPLETED' | 'REJECTED',
+    status: 'PENDING' | 'COMPLETED' | 'REJECTED',
     newTitle: string
   ) => {
     setCloudTxs((prev) => {
@@ -693,6 +697,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       const next = prev.map((t) =>
         t.id === txId ? { ...t, status, title: newTitle } : t
       );
+      saveCachedAdminCloudTxs(next);
+      return next;
+    });
+  };
+
+  const removeCachedTx = (txId: string) => {
+    setCloudTxs((prev) => {
+      if (!prev.some((t) => t.id === txId)) return prev;
+      const next = prev.filter((t) => t.id !== txId);
       saveCachedAdminCloudTxs(next);
       return next;
     });
@@ -1052,6 +1065,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     try {
       if (tx.type === 'DEPOSIT') {
         const res = await adminApproveDepositInFirestore(tx.id, tx.userId, tx.amount, newTitle);
+        if (res.status === 'NOT_FOUND') {
+          updateCachedTx(tx.id, 'COMPLETED', newTitle);
+          onUpdateTransactionStatus(tx.id, 'COMPLETED', tx.amount, newTitle);
+          playSuccessSound();
+          setStatusMsg('এই ডিপোজিটটি ডাটাবেজে ছিল না — লোকাল তালিকা থেকে স্ট্যাটাস অনুমোদিত করা হয়েছে।');
+          return;
+        }
         if (res.status === 'ALREADY_PROCESSED') {
           playErrorSound();
           setStatusMsg('এই ডিপোজিট রিকোয়েস্টটি ইতিমধ্যেই প্রসেস করা হয়েছে।');
@@ -1108,7 +1128,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           }
         }
       } else {
-        await adminUpdateFirestoreTxStatus(tx.id, 'REJECTED', tx.amount, newTitle, tx.userId);
+        await adminForceUpdateTxStatusInFirestore(tx.id, 'REJECTED', newTitle);
         updateCachedTx(tx.id, 'REJECTED', newTitle);
       }
       onUpdateTransactionStatus(tx.id, 'REJECTED', tx.amount, newTitle);
@@ -1121,6 +1141,78 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     } catch (err) {
       playErrorSound();
       setStatusMsg(err instanceof Error ? err.message : 'বাতিল করতে সমস্যা হয়েছে।');
+    } finally {
+      setProcessingTxId(null);
+    }
+  };
+
+  const handleChangeTxStatus = async (
+    tx: Transaction,
+    nextStatus: 'PENDING' | 'COMPLETED' | 'REJECTED'
+  ) => {
+    if (tx.status === nextStatus || processingTxId === tx.id) return;
+    const userExists = displayedUsers.some((u) => u.uid === tx.userId);
+    if (userExists && tx.status === 'PENDING') {
+      if (tx.type === 'DEPOSIT' && nextStatus === 'COMPLETED') {
+        await handleApproveTx(tx);
+        return;
+      }
+      if (tx.type === 'WITHDRAW' && nextStatus === 'REJECTED') {
+        await handleRejectTx(tx);
+        return;
+      }
+    }
+
+    setProcessingTxId(tx.id);
+    const baseTitle =
+      tx.title
+        .replace(/\s*\((অনুমোদিত|বাতিল|বাতিল ও ৳[\d.,]+ রিফান্ড|অপেক্ষমান)\)\s*$/g, '')
+        .trim() || tx.title;
+    const newTitle =
+      nextStatus === 'COMPLETED'
+        ? `${baseTitle} (অনুমোদিত)`
+        : nextStatus === 'REJECTED'
+          ? `${baseTitle} (বাতিল)`
+          : baseTitle;
+
+    try {
+      const outcome = await adminForceUpdateTxStatusInFirestore(tx.id, nextStatus, newTitle);
+      updateCachedTx(tx.id, nextStatus, newTitle);
+      onUpdateTransactionStatus(tx.id, nextStatus, tx.amount, newTitle);
+      playSuccessSound();
+      const label =
+        nextStatus === 'COMPLETED'
+          ? tx.type === 'DEPOSIT'
+            ? 'অনুমোদিত'
+            : 'পরিশোধিত'
+          : nextStatus === 'REJECTED'
+            ? 'বাতিল'
+            : 'অপেক্ষমান';
+      setStatusMsg(
+        outcome === 'NOT_FOUND'
+          ? `লোকাল তালিকা থেকে লেনদেনটির স্ট্যাটাস "${label}" করা হয়েছে।`
+          : `লেনদেন ${tx.id.slice(0, 12)} এর স্ট্যাটাস "${label}" করা হয়েছে।`
+      );
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'স্ট্যাটাস পরিবর্তন করতে সমস্যা হয়েছে।');
+    } finally {
+      setProcessingTxId(null);
+    }
+  };
+
+  const handleDeleteTx = async (tx: Transaction) => {
+    if (processingTxId === tx.id) return;
+    setProcessingTxId(tx.id);
+    try {
+      await adminDeleteTransactionInFirestore(tx.id);
+      removeCachedTx(tx.id);
+      onDeleteTransaction?.(tx.id);
+      playClickSound();
+      setStatusMsg(`লেনদেন ${tx.id.slice(0, 12)} স্থায়ীভাবে মুছে ফেলা হয়েছে।`);
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'লেনদেন ডিলিট করতে সমস্যা হয়েছে।');
     } finally {
       setProcessingTxId(null);
     }
@@ -1801,6 +1893,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               processingTxId={processingTxId}
               onApproveTx={handleApproveTx}
               onRejectTx={handleRejectTx}
+              onChangeTxStatus={handleChangeTxStatus}
+              onDeleteTx={handleDeleteTx}
               onDirectTransaction={handleDirectTransaction}
             />
           )}
@@ -1814,6 +1908,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               processingTxId={processingTxId}
               onApproveTx={handleApproveTx}
               onRejectTx={handleRejectTx}
+              onChangeTxStatus={handleChangeTxStatus}
+              onDeleteTx={handleDeleteTx}
               onDirectTransaction={handleDirectTransaction}
             />
           )}
