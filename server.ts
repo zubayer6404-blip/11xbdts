@@ -375,9 +375,9 @@ const recentNotifyDedup = new Map<string, number>();
 const RATE_WINDOW_MS = 60_000;
 const QUIZ_MAX_PER_IP = 15;
 const QUIZ_MAX_GLOBAL = 120;
-const NOTIFY_MAX_PER_IP = 8;
-const NOTIFY_MAX_GLOBAL = 60;
-const NOTIFY_DEDUP_MS = 15_000;
+const NOTIFY_MAX_PER_IP = 1000;
+const NOTIFY_MAX_GLOBAL = 5000;
+const NOTIFY_DEDUP_MS = 3_000;
 const TEST_MAX_PER_WINDOW = 6;
 
 function getClientIp(req: Request): string {
@@ -587,18 +587,50 @@ interface ChannelSendResult {
   error?: string;
 }
 
+const TELEGRAM_TOKEN_REGEX = /^[0-9]{5,15}:[A-Za-z0-9_-]{20,100}$/;
+const TELEGRAM_CHAT_ID_REGEX = /^-?[0-9]{3,32}$|^@[a-zA-Z0-9_]{4,64}$/;
+
+interface RuntimeTelegramConfig {
+  token: string;
+  chatId: string;
+  enabled: boolean;
+}
+
+// Held strictly in server memory (never written to disk, never exposed publicly).
+// Env vars (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) always take precedence if configured.
+let runtimeTelegramConfig: RuntimeTelegramConfig | null = null;
+
+function getEffectiveTelegramConfig(): { token: string; chatId: string } | null {
+  const envToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const envChatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+  if (envToken && envChatId) {
+    return { token: envToken, chatId: envChatId };
+  }
+  if (
+    runtimeTelegramConfig &&
+    runtimeTelegramConfig.enabled &&
+    TELEGRAM_TOKEN_REGEX.test(runtimeTelegramConfig.token) &&
+    TELEGRAM_CHAT_ID_REGEX.test(runtimeTelegramConfig.chatId)
+  ) {
+    return {
+      token: runtimeTelegramConfig.token,
+      chatId: runtimeTelegramConfig.chatId,
+    };
+  }
+  return null;
+}
+
 async function sendTelegramAlert(text: string): Promise<ChannelSendResult> {
-  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
-  if (!token || !chatId) {
+  const cfg = getEffectiveTelegramConfig();
+  if (!cfg) {
     return { ok: false, skipped: true, error: 'TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID সেট করা হয়নি' };
   }
   try {
-    const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+    const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.token)}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        chat_id: chatId,
+        chat_id: cfg.chatId,
         text,
         disable_web_page_preview: true,
       }),
@@ -700,12 +732,45 @@ async function verifyAdminBearerToken(req: Request): Promise<boolean> {
 }
 
 app.get('/api/notify/status', (_req: Request, res: Response) => {
-  const telegramConfigured = Boolean(
-    (process.env.TELEGRAM_BOT_TOKEN || '').trim() && (process.env.TELEGRAM_CHAT_ID || '').trim()
-  );
+  const telegramConfigured = Boolean(getEffectiveTelegramConfig());
   const rawTopic = (process.env.NTFY_TOPIC || '').trim();
   const ntfyConfigured = Boolean(rawTopic && /^[a-zA-Z0-9_-]{3,128}$/.test(rawTopic));
   res.json({ telegramConfigured, ntfyConfigured });
+});
+
+app.post('/api/notify/telegram-config', async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`tg-cfg:${ip}`, 30)) {
+    res.status(429).json({ ok: false, error: 'অনেকবার চেষ্টা করা হয়েছে। একটু পর আবার চেষ্টা করুন।' });
+    return;
+  }
+  const isAdmin = await verifyAdminBearerToken(req);
+  if (!isAdmin) {
+    res.status(403).json({ ok: false, error: 'শুধুমাত্র অনুমোদিত অ্যাডমিন টেলিগ্রাম সেটিংস আপডেট করতে পারবেন।' });
+    return;
+  }
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const token = typeof body.token === 'string' ? body.token.trim().slice(0, 128) : '';
+  const chatId = typeof body.chatId === 'string' ? body.chatId.trim().slice(0, 64) : '';
+  const enabled = body.enabled !== false;
+
+  if (!token || !chatId) {
+    runtimeTelegramConfig = null;
+    res.json({ ok: true, telegramConfigured: Boolean(getEffectiveTelegramConfig()) });
+    return;
+  }
+
+  if (!TELEGRAM_TOKEN_REGEX.test(token) || !TELEGRAM_CHAT_ID_REGEX.test(chatId)) {
+    res.status(400).json({ ok: false, error: 'বট টোকেন বা চ্যাট আইডির ফরম্যাট সঠিক নয়।' });
+    return;
+  }
+
+  runtimeTelegramConfig = { token, chatId, enabled };
+  res.json({
+    ok: true,
+    telegramConfigured: Boolean(getEffectiveTelegramConfig()),
+  });
 });
 
 app.post('/api/notify', async (req: Request, res: Response) => {

@@ -97,7 +97,7 @@ const clientAlertDedup = new Map<string, number>();
 function isDuplicateClientAlert(key: string): boolean {
   const now = Date.now();
   const prev = clientAlertDedup.get(key);
-  if (prev && now - prev < 15_000) return true;
+  if (prev && now - prev < 3_000) return true;
   clientAlertDedup.set(key, now);
   if (clientAlertDedup.size > 200) {
     const oldest = clientAlertDedup.keys().next().value;
@@ -248,6 +248,72 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
       });
   } catch {
     // Non-blocking
+  }
+}
+
+export async function sendDirectTelegramPush(params: {
+  token: string;
+  chatId: string;
+  text: string;
+}): Promise<NotifyChannelResult> {
+  const token = (params.token || '').trim();
+  const chatId = (params.chatId || '').trim();
+  if (!token || !chatId) {
+    return { ok: false, skipped: true, error: 'Bot Token এবং Chat ID দেওয়া হয়নি।' };
+  }
+  try {
+    const resp = await fetch(
+      `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: params.text,
+          disable_web_page_preview: true,
+        }),
+      }
+    );
+    if (!resp.ok) {
+      return { ok: false, error: `Telegram error (${resp.status})` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Telegram API সংযোগে সমস্যা হয়েছে।' };
+  }
+}
+
+export async function syncTelegramConfigToServer(params: {
+  idToken: string;
+  token: string;
+  chatId: string;
+  enabled: boolean;
+}): Promise<{ ok: boolean; telegramConfigured: boolean }> {
+  if (!params.idToken) return { ok: false, telegramConfigured: false };
+  try {
+    const resp = await fetch('/api/notify/telegram-config', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.idToken}`,
+      },
+      body: JSON.stringify({
+        token: (params.token || '').trim(),
+        chatId: (params.chatId || '').trim(),
+        enabled: params.enabled !== false,
+      }),
+    });
+    const contentType = resp.headers.get('content-type') || '';
+    if (!resp.ok || !contentType.includes('application/json')) {
+      return { ok: false, telegramConfigured: false };
+    }
+    const data = (await resp.json()) as { ok?: boolean; telegramConfigured?: boolean };
+    return {
+      ok: Boolean(data.ok),
+      telegramConfigured: Boolean(data.telegramConfigured),
+    };
+  } catch {
+    return { ok: false, telegramConfigured: false };
   }
 }
 

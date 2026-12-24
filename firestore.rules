@@ -76,11 +76,11 @@ service cloud.firestore {
       isValidId(data.uid) &&
       data.username is string && data.username.size() >= 1 && data.username.size() <= 64 &&
       data.country is string && data.country.size() >= 1 && data.country.size() <= 80 &&
-      data.balance is number && data.balance >= 0 &&
-      data.totalEarnings is number && data.totalEarnings >= 0 &&
-      data.totalBetsCount is number && data.totalBetsCount >= 0 &&
-      data.winsCount is number && data.winsCount >= 0 &&
-      data.lossCount is number && data.lossCount >= 0 &&
+      data.balance is number && data.balance >= 0 && data.balance <= 100000000 &&
+      data.totalEarnings is number && data.totalEarnings >= 0 && data.totalEarnings <= 100000000 &&
+      data.totalBetsCount is number && data.totalBetsCount >= 0 && data.totalBetsCount <= 100000000 &&
+      data.winsCount is number && data.winsCount >= 0 && data.winsCount <= 100000000 &&
+      data.lossCount is number && data.lossCount >= 0 && data.lossCount <= 100000000 &&
       data.vipLevel is number && data.vipLevel >= 1 && data.vipLevel <= 100 &&
       (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() <= 32)) &&
       (!('customWinRate' in data) || (data.customWinRate is number && data.customWinRate >= 0 && data.customWinRate <= 100)) &&
@@ -223,7 +223,7 @@ service cloud.firestore {
         'BONUS'
       ] &&
       data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
-      data.amount is number && data.amount >= 0 &&
+      data.amount is number && data.amount >= 0 && data.amount <= 10000000 &&
       (!('method' in data) || (data.method is string && data.method in ['বিকাশ', 'রকেট', 'নগদ', 'উপায়', 'ব্যাংক'])) &&
       (!('senderPhone' in data) || (data.senderPhone is string && data.senderPhone.size() <= 32)) &&
       (!('receiverPhone' in data) || (data.receiverPhone is string && data.receiverPhone.size() <= 32)) &&
@@ -391,7 +391,7 @@ service cloud.firestore {
       (!('notifyNtfyServer' in data) || (
         data.notifyNtfyServer is string &&
         data.notifyNtfyServer.size() <= 200 &&
-        (data.notifyNtfyServer == '' || data.notifyNtfyServer.matches('^https://.*$'))
+        (data.notifyNtfyServer == '' || data.notifyNtfyServer.matches('^https://[^\\s]+$'))
       )) &&
       (!('notifyNtfyAccessToken' in data) || (
         data.notifyNtfyAccessToken is string &&
@@ -558,7 +558,7 @@ service cloud.firestore {
       (!('notifyNtfyServer' in data) || (
         data.notifyNtfyServer is string &&
         data.notifyNtfyServer.size() <= 200 &&
-        (data.notifyNtfyServer == '' || data.notifyNtfyServer.matches('^https://.*$'))
+        (data.notifyNtfyServer == '' || data.notifyNtfyServer.matches('^https://[^\\s]+$'))
       )) &&
       data.notifyOnDeposit is bool &&
       data.notifyOnWithdraw is bool &&
@@ -611,7 +611,8 @@ service cloud.firestore {
         isValidId(getAfter(/databases/$(database)/documents/users/$(txData.userId)).data.referralCode) &&
         exists(/databases/$(database)/documents/referralCodes/$(getAfter(/databases/$(database)/documents/users/$(txData.userId)).data.referralCode)) &&
         get(/databases/$(database)/documents/referralCodes/$(getAfter(/databases/$(database)/documents/users/$(txData.userId)).data.referralCode)).data.active == true &&
-        txData.amount == get(/databases/$(database)/documents/referralCodes/$(getAfter(/databases/$(database)/documents/users/$(txData.userId)).data.referralCode)).data.bonusAmount;
+        txData.amount == get(/databases/$(database)/documents/referralCodes/$(getAfter(/databases/$(database)/documents/users/$(txData.userId)).data.referralCode)).data.bonusAmount &&
+        getAfter(/databases/$(database)/documents/users/$(txData.userId)).data.balance == txData.amount;
     }
 
     // --- Collection Rules ---
@@ -658,7 +659,8 @@ service cloud.firestore {
           isAdmin() ||
           (
             !exists(/databases/$(database)/documents/users/$(incoming().uid)) &&
-            existsAfter(/databases/$(database)/documents/users/$(incoming().uid))
+            existsAfter(/databases/$(database)/documents/users/$(incoming().uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(incoming().uid)).data.username == incoming().username
           )
         );
       allow update: if isValidId(lookupKey) && isAdmin() &&
@@ -680,7 +682,8 @@ service cloud.firestore {
           isAdmin() ||
           (
             !exists(/databases/$(database)/documents/users/$(incoming().uid)) &&
-            existsAfter(/databases/$(database)/documents/users/$(incoming().uid))
+            existsAfter(/databases/$(database)/documents/users/$(incoming().uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(incoming().uid)).data.username == incoming().username
           )
         );
       allow update: if isValidId(lookupKey) && isAdmin() &&

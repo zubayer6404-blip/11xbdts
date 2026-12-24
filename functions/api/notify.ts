@@ -8,9 +8,9 @@ import {
   sendTelegramAlert,
 } from './_shared';
 
-const NOTIFY_DEDUP_MS = 15_000;
+const NOTIFY_DEDUP_MS = 3_000;
 const RATE_WINDOW_MS = 60_000;
-const NOTIFY_MAX_PER_IP = 10;
+const NOTIFY_MAX_PER_IP = 1000;
 const recentDedup = new Map<string, number>();
 const ipHits = new Map<string, number[]>();
 

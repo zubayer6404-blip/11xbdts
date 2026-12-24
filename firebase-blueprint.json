@@ -621,7 +621,7 @@
         "notifyNtfyServer": {
           "type": "string",
           "maxLength": 200,
-          "pattern": "^(https://.*)?$",
+          "pattern": "^(https://[^\\s]+)?$",
           "description": "Optional HTTPS ntfy server base URL (defaults to https://ntfy.sh)"
         },
         "notifyOnRegister": {

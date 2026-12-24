@@ -23,6 +23,7 @@ import {
   Sparkles,
   Copy,
   Check,
+  HelpCircle,
 } from 'lucide-react';
 import {
   StoredAdminPanelCredentials,
@@ -63,6 +64,7 @@ interface AdminSettingsSectionProps {
   saving: boolean;
   onSaveAll: (e: React.FormEvent) => Promise<void>;
   onSaveNtfy: () => Promise<boolean>;
+  onSaveTelegram: (override?: Partial<AdminSecretSettings>) => Promise<boolean>;
   onResetDefaults: () => void;
   onOpenTutorials: () => void;
   onStatusMsg: (msg: string) => void;
@@ -78,6 +80,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
   saving,
   onSaveAll,
   onSaveNtfy,
+  onSaveTelegram,
   onResetDefaults,
   onOpenTutorials,
   onStatusMsg,
@@ -141,6 +144,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
   };
   const [selectedGateway, setSelectedGateway] = useState<PaymentMethod>('বিকাশ');
   const [testingTg, setTestingTg] = useState(false);
+  const [tgFeedback, setTgFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [testingDual, setTestingDual] = useState(false);
   const [testingNtfy, setTestingNtfy] = useState(false);
   const [savingNtfy, setSavingNtfy] = useState(false);
@@ -354,8 +358,11 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
   const handleTestTelegramBot = async () => {
     const token = draftSecrets.notifyTelegramBotToken.trim();
     const chatId = draftSecrets.notifyTelegramChatId.trim();
+    setTgFeedback(null);
     if (!token || !chatId) {
-      onStatusMsg('আগে টেলিগ্রাম Bot Token এবং Chat ID লিখুন।');
+      const msg = 'আগে টেলিগ্রাম Bot Token এবং Chat ID লিখুন।';
+      setTgFeedback({ ok: false, msg });
+      onStatusMsg(msg);
       return;
     }
     setTestingTg(true);
@@ -365,16 +372,29 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: chatId,
-          text: `[${draftSettings.siteName}] টেস্ট টেলিগ্রাম নোটিফিকেশন সফল হয়েছে!`,
+          text: `✅ টেস্ট টেলিগ্রাম নোটিফিকেশন সফল!\nআপনার ওয়েবসাইটের (${draftSettings.siteName || '11xbdts'}) ডিপোজিট, উইথড্র ও রেজিস্ট্রেশন অ্যালার্ট এখন সক্রিয় আছে।`,
+          disable_web_page_preview: true,
         }),
       });
       if (resp.ok) {
-        onStatusMsg('টেলিগ্রাম টেস্ট মেসেজ সফলভাবে পাঠানো হয়েছে!');
+        const saved = await onSaveTelegram({
+          notifyTelegramBotToken: token,
+          notifyTelegramChatId: chatId,
+        });
+        const msg = saved
+          ? 'টেলিগ্রাম টেস্ট মেসেজ সফলভাবে পাঠানো হয়েছে এবং টোকেন ও চ্যাট আইডি স্থায়ীভাবে সেভ হয়েছে!'
+          : 'টেলিগ্রাম টেস্ট মেসেজ সফল হয়েছে! স্থায়ী করতে নিচে "সকল সেটিংস সেভ করুন" বাটনে চাপুন।';
+        setTgFeedback({ ok: true, msg });
+        onStatusMsg(msg);
       } else {
-        onStatusMsg('টেলিগ্রাম বট বা চ্যাট আইডি সঠিক নয়। অনুগ্রহ করে যাচাই করুন।');
+        const msg = 'টেলিগ্রাম বট টোকেন বা চ্যাট আইডি সঠিক নয়। অনুগ্রহ করে যাচাই করুন এবং বটে /start চাপুন।';
+        setTgFeedback({ ok: false, msg });
+        onStatusMsg(msg);
       }
     } catch {
-      onStatusMsg('টেলিগ্রাম API সংযোগে সমস্যা হয়েছে।');
+      const msg = 'টেলিগ্রাম API সংযোগে সমস্যা হয়েছে।';
+      setTgFeedback({ ok: false, msg });
+      onStatusMsg(msg);
     } finally {
       setTestingTg(false);
     }
@@ -610,102 +630,184 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
           </div>
         </div>
 
-        {/* Separate Section A: Telegram */}
-        <div className="p-4 rounded-xl bg-[#0A0E17] border border-sky-500/30 space-y-3 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-300 flex items-center justify-center shrink-0">
-                <Send className="w-4 h-4" />
+        {/* Separate Section A: Telegram Bot Alert */}
+        <div className="p-5 sm:p-6 rounded-2xl bg-[#0D131D] border border-white/10 space-y-4 text-xs shadow-lg">
+          {/* Header Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/10">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-400 flex items-center justify-center shrink-0">
+                <Send className="w-3.5 h-3.5" />
               </div>
-              <div>
-                <div className="text-sm font-black text-sky-200">Telegram নোটিফিকেশন</div>
-                <span
-                  className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded border mt-0.5 ${
-                    notifyStatus.telegramConfigured
-                      ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
-                      : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
-                  }`}
-                >
-                  {notifyStatus.telegramConfigured ? 'সার্ভারে সংযুক্ত' : 'সেট করা হয়নি'}
-                </span>
-              </div>
+              <h3 className="text-sm sm:text-base font-black text-white tracking-wide">
+                ২. টেলিগ্রাম অটো নটিফিকেশন (TELEGRAM BOT ALERT)
+              </h3>
             </div>
-            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#111622] border border-sky-500/25 font-bold cursor-pointer">
-              <span className={draftSettings.notifyTelegramEnabled ? 'text-sky-300' : 'text-slate-400'}>
-                {draftSettings.notifyTelegramEnabled ? 'চালু' : 'বন্ধ'}
-              </span>
+
+            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0A0E17] border border-white/15 font-bold cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={draftSettings.notifyTelegramEnabled}
                 onChange={(e) =>
-                  setDraftSettings((prev) => ({ ...prev, notifyTelegramEnabled: e.target.checked }))
+                  setDraftSettings((prev) => ({
+                    ...prev,
+                    notifyTelegramEnabled: e.target.checked,
+                  }))
                 }
-                className="accent-sky-500 w-4 h-4 cursor-pointer"
+                className="accent-sky-500 w-4 h-4 rounded cursor-pointer"
               />
+              <span className="text-slate-100">টেলিগ্রাম নোটিফিকেশন</span>
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  draftSettings.notifyTelegramEnabled ? 'bg-emerald-400' : 'bg-slate-500'
+                }`}
+              />
+              <span
+                className={
+                  draftSettings.notifyTelegramEnabled ? 'text-emerald-300' : 'text-slate-400'
+                }
+              >
+                {draftSettings.notifyTelegramEnabled ? 'চালু' : 'বন্ধ'}
+              </span>
             </label>
           </div>
 
-          {/* Telegram Step-by-step Setup Guide */}
-          <div className="p-3 rounded-lg bg-[#111622] border border-white/10 space-y-1.5 text-slate-300 leading-relaxed">
-            <div className="font-black text-sky-300">Telegram যুক্ত করার বিস্তারিত নিয়ম:</div>
-            <div>১. Telegram অ্যাপে <code className="text-amber-300 font-mono">@BotFather</code> সার্চ করে <strong>Start</strong> দিন এবং <code className="text-amber-300 font-mono">/newbot</code> লিখে নতুন বট তৈরি করুন। শেষে পাওয়া <strong>Bot Token</strong> কপি করুন।</div>
-            <div>২. আপনার তৈরি করা নতুন বটের চ্যাটে ঢুকে অবশ্যই একবার <strong>Start</strong> বাটনে চাপুন।</div>
-            <div>৩. Telegram-এ <code className="text-amber-300 font-mono">@userinfobot</code> সার্চ করে <strong>Start</strong> চাপলে আপনার সংখ্যার <strong>Chat ID</strong> দেখাবে—সেটি কপি করুন।</div>
-            <div>
-              ৪. ২৪/৭ স্বয়ংক্রিয় নোটিফিকেশনের জন্য <strong>Cloudflare Pages → Settings → Environment variables</strong> (এবং AI Studio Secrets)-এ নিচের ২টি নামে মানগুলো সেভ করুন:
-              <div className="flex flex-wrap gap-2 pt-1 font-mono text-[11px]">
-                <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-sky-200">
-                  TELEGRAM_BOT_TOKEN
-                </span>
-                <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/25 text-sky-200">
-                  TELEGRAM_CHAT_ID
-                </span>
+          {/* Description */}
+          <p className="text-xs sm:text-[13px] text-slate-200 leading-relaxed">
+            কোনো ব্যবহারকারী{' '}
+            <strong className="text-emerald-400">ডিপোজিট</strong>,{' '}
+            <strong className="text-rose-400">উইথড্র</strong> বা{' '}
+            <strong className="text-amber-400">রেজিস্ট্রেশন</strong> করার সাথে সাথে আপনার
+            টেলিগ্রাম চ্যাট বা গ্রুপে তৎক্ষণাৎ স্বয়ংক্রিয় মেসেজ চলে আসবে।
+          </p>
+
+          {/* Token & Chat ID Fields */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-cyan-300">
+                টেলিগ্রাম বট টোকেন (Telegram Bot Token)
+              </label>
+              <input
+                type="text"
+                maxLength={128}
+                autoComplete="off"
+                value={draftSecrets.notifyTelegramBotToken}
+                onChange={(e) => {
+                  setTgFeedback(null);
+                  setDraftSecrets((prev) => ({
+                    ...prev,
+                    notifyTelegramBotToken: e.target.value,
+                  }));
+                }}
+                placeholder="1234567890:AA..."
+                className="w-full h-11 rounded-xl bg-[#070B12] border border-cyan-500/35 focus:border-cyan-400 outline-none px-4 font-mono text-white text-xs sm:text-sm transition"
+              />
+              <div className="text-[11px] text-slate-400">
+                Telegram এ <span className="text-cyan-400">@BotFather</span> থেকে প্রাপ্ত Bot Token
               </div>
-              <div className="text-[11px] text-emerald-300/90 mt-1">
-                ✓ এটি সেট করলে অ্যাডমিন প্যানেল বন্ধ থাকলেও ২৪ ঘণ্টা অটো টেলিগ্রাম অ্যালার্ট আসবে।
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-cyan-300">
+                টেলিগ্রাম চ্যাট আইডি (Chat ID বা Group ID)
+              </label>
+              <input
+                type="text"
+                maxLength={64}
+                autoComplete="off"
+                value={draftSecrets.notifyTelegramChatId}
+                onChange={(e) => {
+                  setTgFeedback(null);
+                  setDraftSecrets((prev) => ({
+                    ...prev,
+                    notifyTelegramChatId: e.target.value,
+                  }));
+                }}
+                placeholder="-100... বা 123456789"
+                className="w-full h-11 rounded-xl bg-[#070B12] border border-cyan-500/35 focus:border-cyan-400 outline-none px-4 font-mono text-white text-xs sm:text-sm transition"
+              />
+              <div className="text-[11px] text-slate-400">
+                Telegram এ <span className="text-cyan-400">@userinfobot</span> থেকে প্রাপ্ত আপনার
+                User ID
               </div>
             </div>
           </div>
 
-          {/* Optional Direct Telegram Quick Check */}
-          <details className="text-xs">
-            <summary className="cursor-pointer text-sky-300/90 hover:text-sky-200 font-bold select-none">
-              সরাসরি Telegram বট টেস্ট করুন (ঐচ্ছিক)
-            </summary>
-            <div className="mt-2.5 space-y-2">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  type="password"
-                  maxLength={128}
-                  value={draftSecrets.notifyTelegramBotToken}
-                  onChange={(e) =>
-                    setDraftSecrets((prev) => ({ ...prev, notifyTelegramBotToken: e.target.value }))
-                  }
-                  placeholder="Telegram Bot Token"
-                  className="w-full h-9 rounded-lg bg-[#111622] border border-white/15 px-3 font-mono text-white text-xs"
-                />
-                <input
-                  type="text"
-                  maxLength={64}
-                  value={draftSecrets.notifyTelegramChatId}
-                  onChange={(e) =>
-                    setDraftSecrets((prev) => ({ ...prev, notifyTelegramChatId: e.target.value }))
-                  }
-                  placeholder="Telegram Chat ID"
-                  className="w-full h-9 rounded-lg bg-[#111622] border border-white/15 px-3 font-mono text-white text-xs"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={testingTg}
-                onClick={handleTestTelegramBot}
-                className="px-3.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Send className="w-3 h-3" />
-                <span>{testingTg ? 'পাঠানো হচ্ছে...' : 'শুধু Telegram চেক করুন'}</span>
-              </button>
+          {/* Test Action Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <button
+              type="button"
+              disabled={testingTg}
+              onClick={handleTestTelegramBot}
+              className="px-4 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-60 border border-cyan-400/45 text-cyan-200 font-bold text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer transition"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <Save className="w-3.5 h-3.5" />
+              <span>
+                {testingTg ? 'পাঠানো ও সেভ হচ্ছে...' : 'টেস্ট মেসেজ পাঠিয়ে যাচাই করুন'}
+              </span>
+            </button>
+
+            <span className="text-[11px] text-slate-300">
+              * টেস্ট সফল হলে নিচে &quot;সকল সেটিংস সেভ করুন&quot; বাটনে চাপুন
+            </span>
+          </div>
+
+          {tgFeedback && (
+            <div
+              className={`p-3 rounded-xl border text-xs font-bold flex items-start gap-2 ${
+                tgFeedback.ok
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+              }`}
+            >
+              {tgFeedback.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+              )}
+              <span>{tgFeedback.msg}</span>
             </div>
-          </details>
+          )}
+
+          {/* Setup Guide Box */}
+          <div className="p-4 rounded-xl bg-[#0A0E17] border border-white/10 space-y-2 text-xs text-slate-300 leading-relaxed">
+            <div className="flex items-center gap-1.5 font-black text-slate-100">
+              <HelpCircle className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span>সহজে টেলিগ্রাম বট সেটআপ করার নিয়ম (১ মিনিটে):</span>
+            </div>
+            <ol className="space-y-1.5 list-decimal list-inside text-[11px] sm:text-xs text-slate-300">
+              <li>
+                টেলিগ্রাম অ্যাপে সার্চ বারে{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white/10 text-cyan-300 font-mono">
+                  @BotFather
+                </code>{' '}
+                সার্চ করুন এবং{' '}
+                <code className="text-amber-300 font-mono">/newbot</code> লিখে পাঠিয়ে আপনার
+                ইচ্ছামতো বটের নাম ও ইউজারনেম দিন।
+              </li>
+              <li>
+                বট তৈরি হলে BotFather আপনাকে একটি HTTP API Token দেবে—সেটি কপি করে উপরের
+                &quot;বট টোকেন&quot; ঘরে বসান।
+              </li>
+              <li>
+                আপনার নতুন তৈরি করা বটের চ্যাটে গিয়ে একবার{' '}
+                <code className="text-amber-300 font-mono">/start</code> বাটনে চাপ দিন (যাতে বট
+                আপনাকে মেসেজ পাঠাতে পারে)।
+              </li>
+              <li>
+                টেলিগ্রামে{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white/10 text-cyan-300 font-mono">
+                  @userinfobot
+                </code>{' '}
+                এ যেকোনো মেসেজ পাঠান, এটি আপনার Id দেখিয়ে দেবে—সেটি কপি করে উপরের &quot;চ্যাট
+                আইডি&quot; ঘরে বসান।
+              </li>
+              <li>
+                এবার &quot;টেস্ট মেসেজ পাঠিয়ে যাচাই করুন&quot; বাটনে চাপলে সাথে সাথে আপনার
+                টেলিগ্রামে মেসেজ চলে আসবে এবং টোকেন ও চ্যাট আইডি স্থায়ীভাবে সেভ হয়ে যাবে!
+              </li>
+            </ol>
+          </div>
         </div>
 
         {/* Separate Section B: Secret Live Push Channel (ntfy) */}

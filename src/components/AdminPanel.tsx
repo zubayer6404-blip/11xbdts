@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  ArrowLeft,
   ShieldCheck,
   Users,
   CircleDollarSign,
@@ -9,7 +8,6 @@ import {
   Settings,
   Share2,
   Lock,
-  LogIn,
   LogOut,
   MoreVertical,
   X,
@@ -18,8 +16,6 @@ import {
   Gamepad2,
   Video,
   ExternalLink,
-  Copy,
-  Check,
 } from 'lucide-react';
 import { User as FirebaseUser, signInWithPopup, signOut } from 'firebase/auth';
 import {
@@ -74,6 +70,8 @@ import {
   getOrCreateStarterNtfyTopic,
   isValidNtfyTopic,
   sendDirectNtfyPush,
+  sendDirectTelegramPush,
+  syncTelegramConfigToServer,
 } from '../utils/notify';
 import {
   getAllRegisteredUsersForAdmin,
@@ -207,7 +205,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [unauthorizedHost, setUnauthorizedHost] = useState<string>('');
-  const [copiedHost, setCopiedHost] = useState(false);
+  const [pendingLogin, setPendingLogin] = useState<{ username: string; password: string } | null>(
+    null
+  );
   const [syncingLogins, setSyncingLogins] = useState(false);
   const autoCloudSyncedRef = useRef(false);
   const repairedUidsRef = useRef<Set<string>>(new Set());
@@ -224,6 +224,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const draftSecretsRef = useRef<AdminSecretSettings>(draftSecrets);
   const siteSettingsRef = useRef<SiteSettings>(siteSettings);
+  const telegramServerConfiguredRef = useRef(false);
   const seenTxIdsRef = useRef<Set<string>>(new Set());
   const seenUserUidsRef = useRef<Set<string>>(new Set());
   const seenTicketIdsRef = useRef<Set<string>>(new Set());
@@ -304,19 +305,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             st.notifyOnRegister !== false &&
             isValidNtfyTopic(topic) &&
             !isValidNtfyTopic(st.notifyNtfyTopic);
+          const tgToken = (sec.notifyTelegramBotToken || '').trim();
+          const tgChatId = (sec.notifyTelegramChatId || '').trim();
+          const canPushTgRegister =
+            !telegramServerConfiguredRef.current &&
+            st.notifyTelegramEnabled !== false &&
+            st.notifyOnRegister !== false &&
+            Boolean(tgToken && tgChatId);
           users.forEach((u) => {
             if (seenUserUidsRef.current.has(u.uid)) return;
             seenUserUidsRef.current.add(u.uid);
-            if (!canPushRegister) return;
-            void sendDirectNtfyPush({
-              topic,
-              server: sec.notifyNtfyServer,
-              accessToken: sec.notifyNtfyAccessToken,
-              title: `[${st.siteName || '11xbdts'}] New User Registered`,
-              body: `🆕 নতুন ইউজার রেজিস্ট্রেশন (${st.siteName || '11xbdts'})\nইউজারনেম: ${u.username}\nমোবাইল: ${u.phone || 'নেই'}`,
-              priority: 'default',
-              tags: ['tada', 'bust_in_silhouette'],
-            });
+            const msgBody = `🆕 নতুন ইউজার রেজিস্ট্রেশন (${st.siteName || '11xbdts'})\nইউজারনেম: ${u.username}\nমোবাইল: ${u.phone || 'নেই'}`;
+            if (canPushRegister) {
+              void sendDirectNtfyPush({
+                topic,
+                server: sec.notifyNtfyServer,
+                accessToken: sec.notifyNtfyAccessToken,
+                title: `[${st.siteName || '11xbdts'}] New User Registered`,
+                body: msgBody,
+                priority: 'default',
+                tags: ['tada', 'bust_in_silhouette'],
+              });
+            }
+            if (canPushTgRegister) {
+              void sendDirectTelegramPush({ token: tgToken, chatId: tgChatId, text: msgBody });
+            }
           });
         }
         const candidates = users.filter(
@@ -347,30 +360,48 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             st.notifyNtfyEnabled !== false &&
             isValidNtfyTopic(topic) &&
             !isValidNtfyTopic(st.notifyNtfyTopic);
+          const tgToken = (sec.notifyTelegramBotToken || '').trim();
+          const tgChatId = (sec.notifyTelegramChatId || '').trim();
+          const canPushTg =
+            !telegramServerConfiguredRef.current &&
+            st.notifyTelegramEnabled !== false &&
+            Boolean(tgToken && tgChatId);
           txs.forEach((t) => {
             if (seenTxIdsRef.current.has(t.id)) return;
             seenTxIdsRef.current.add(t.id);
-            if (!canPush || t.status !== 'PENDING') return;
+            if (t.status !== 'PENDING') return;
             if (t.type === 'DEPOSIT' && st.notifyOnDeposit !== false) {
-              void sendDirectNtfyPush({
-                topic,
-                server: sec.notifyNtfyServer,
-                accessToken: sec.notifyNtfyAccessToken,
-                title: `[${st.siteName || '11xbdts'}] New Deposit BDT ${Math.round(t.amount)}`,
-                body: `💰 নতুন ডিপোজিট রিকোয়েস্ট\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nপ্রেরক নম্বর: ${t.senderPhone || '-'}\nTrxID: ${t.trxId || 'নেই'}`,
-                priority: 'high',
-                tags: ['moneybag', 'arrow_down'],
-              });
+              const depBody = `💰 নতুন ডিপোজিট রিকোয়েস্ট (${st.siteName || '11xbdts'})\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nপ্রেরক নম্বর: ${t.senderPhone || '-'}\nTrxID: ${t.trxId || 'নেই'}`;
+              if (canPush) {
+                void sendDirectNtfyPush({
+                  topic,
+                  server: sec.notifyNtfyServer,
+                  accessToken: sec.notifyNtfyAccessToken,
+                  title: `[${st.siteName || '11xbdts'}] New Deposit BDT ${Math.round(t.amount)}`,
+                  body: depBody,
+                  priority: 'high',
+                  tags: ['moneybag', 'arrow_down'],
+                });
+              }
+              if (canPushTg) {
+                void sendDirectTelegramPush({ token: tgToken, chatId: tgChatId, text: depBody });
+              }
             } else if (t.type === 'WITHDRAW' && st.notifyOnWithdraw !== false) {
-              void sendDirectNtfyPush({
-                topic,
-                server: sec.notifyNtfyServer,
-                accessToken: sec.notifyNtfyAccessToken,
-                title: `[${st.siteName || '11xbdts'}] New Withdraw BDT ${Math.round(t.amount)}`,
-                body: `💸 নতুন উইথড্র আবেদন\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nরিসিভার নম্বর: ${t.receiverPhone || '-'}`,
-                priority: 'urgent',
-                tags: ['warning', 'money_with_wings'],
-              });
+              const wdBody = `💸 নতুন উইথড্র আবেদন (${st.siteName || '11xbdts'})\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nরিসিভার নম্বর: ${t.receiverPhone || '-'}`;
+              if (canPush) {
+                void sendDirectNtfyPush({
+                  topic,
+                  server: sec.notifyNtfyServer,
+                  accessToken: sec.notifyNtfyAccessToken,
+                  title: `[${st.siteName || '11xbdts'}] New Withdraw BDT ${Math.round(t.amount)}`,
+                  body: wdBody,
+                  priority: 'urgent',
+                  tags: ['warning', 'money_with_wings'],
+                });
+              }
+              if (canPushTg) {
+                void sendDirectTelegramPush({ token: tgToken, chatId: tgChatId, text: wdBody });
+              }
             }
           });
         }
@@ -393,19 +424,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             st.notifyOnSupport !== false &&
             isValidNtfyTopic(topic) &&
             !isValidNtfyTopic(st.notifyNtfyTopic);
+          const tgToken = (sec.notifyTelegramBotToken || '').trim();
+          const tgChatId = (sec.notifyTelegramChatId || '').trim();
+          const canPushTgSupport =
+            !telegramServerConfiguredRef.current &&
+            st.notifyTelegramEnabled !== false &&
+            st.notifyOnSupport !== false &&
+            Boolean(tgToken && tgChatId);
           tickets.forEach((tk) => {
             if (seenTicketIdsRef.current.has(tk.id)) return;
             seenTicketIdsRef.current.add(tk.id);
-            if (!canPushSupport) return;
-            void sendDirectNtfyPush({
-              topic,
-              server: sec.notifyNtfyServer,
-              accessToken: sec.notifyNtfyAccessToken,
-              title: `[${st.siteName || '11xbdts'}] New Support Message`,
-              body: `💬 নতুন সাপোর্ট মেসেজ (${st.siteName || '11xbdts'})\nইউজার: ${tk.username || 'অজানা'}\nবার্তা: ${tk.message}`,
-              priority: 'high',
-              tags: ['speech_balloon'],
-            });
+            const supBody = `💬 নতুন সাপোর্ট মেসেজ (${st.siteName || '11xbdts'})\nইউজার: ${tk.username || 'অজানা'}\nবার্তা: ${tk.message}`;
+            if (canPushSupport) {
+              void sendDirectNtfyPush({
+                topic,
+                server: sec.notifyNtfyServer,
+                accessToken: sec.notifyNtfyAccessToken,
+                title: `[${st.siteName || '11xbdts'}] New Support Message`,
+                body: supBody,
+                priority: 'high',
+                tags: ['speech_balloon'],
+              });
+            }
+            if (canPushTgSupport) {
+              void sendDirectTelegramPush({ token: tgToken, chatId: tgChatId, text: supBody });
+            }
           });
         }
       },
@@ -453,6 +496,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             // Will retry on explicit save
           });
       }
+      const savedTgToken = (sec.notifyTelegramBotToken || '').trim();
+      const savedTgChatId = (sec.notifyTelegramChatId || '').trim();
+      if (savedTgToken && savedTgChatId && firebaseUser) {
+        firebaseUser
+          .getIdToken()
+          .then((idToken) =>
+            syncTelegramConfigToServer({
+              idToken,
+              token: savedTgToken,
+              chatId: savedTgChatId,
+              enabled: siteSettingsRef.current.notifyTelegramEnabled !== false,
+            })
+          )
+          .then((res) => {
+            telegramServerConfiguredRef.current = res.telegramConfigured;
+          })
+          .catch(() => {
+            telegramServerConfiguredRef.current = false;
+          });
+      }
     });
 
     if (!autoCloudSyncedRef.current) {
@@ -491,14 +554,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     };
   }, [authReady, isAdminVerified, isPanelUnlocked]);
 
-  const handleGoogleLogin = async () => {
+  const handleGoogleLogin = async (pending?: { username: string; password: string }) => {
     setLoadingAuth(true);
     setStatusMsg('');
     setUnauthorizedHost('');
+    if (pending) {
+      setPendingLogin(pending);
+    }
     try {
       await signInWithPopup(auth, googleProvider);
       playSuccessSound();
     } catch (err: unknown) {
+      if (pending) {
+        setPendingLogin(null);
+      }
       playErrorSound();
       const code =
         err && typeof err === 'object' && 'code' in err
@@ -1105,6 +1174,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     try {
       await adminSaveSiteSettingsToFirestore(cleaned);
       await adminSaveSecretsToFirestore(draftSecrets);
+      if (firebaseUser) {
+        const idToken = await firebaseUser.getIdToken().catch(() => '');
+        if (idToken) {
+          const syncRes = await syncTelegramConfigToServer({
+            idToken,
+            token: draftSecrets.notifyTelegramBotToken,
+            chatId: draftSecrets.notifyTelegramChatId,
+            enabled: cleaned.notifyTelegramEnabled !== false,
+          });
+          telegramServerConfiguredRef.current = syncRes.telegramConfigured;
+        }
+      }
       saveSiteSettings(cleaned);
       onUpdateSiteSettings(cleaned);
       playSuccessSound();
@@ -1153,6 +1234,55 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       playErrorSound();
       setStatusMsg(
         err instanceof Error ? err.message : 'ntfy সেটিংস সেভ করতে সমস্যা হয়েছে।'
+      );
+      return false;
+    }
+  };
+
+  const handleSaveTelegramConfig = async (
+    override?: Partial<AdminSecretSettings>
+  ): Promise<boolean> => {
+    try {
+      const cleanToken = (
+        override?.notifyTelegramBotToken ?? draftSecrets.notifyTelegramBotToken
+      ).trim();
+      const cleanChatId = (
+        override?.notifyTelegramChatId ?? draftSecrets.notifyTelegramChatId
+      ).trim();
+      const nextSettings: SiteSettings = {
+        ...siteSettings,
+        notifyTelegramEnabled: draftSettings.notifyTelegramEnabled !== false,
+      };
+      const cleanedSecrets: AdminSecretSettings = {
+        ...draftSecrets,
+        notifyTelegramBotToken: cleanToken,
+        notifyTelegramChatId: cleanChatId,
+      };
+      await adminSaveSecretsToFirestore(cleanedSecrets);
+      await adminSaveSiteSettingsToFirestore(nextSettings);
+      if (firebaseUser) {
+        const idToken = await firebaseUser.getIdToken().catch(() => '');
+        if (idToken) {
+          const syncRes = await syncTelegramConfigToServer({
+            idToken,
+            token: cleanToken,
+            chatId: cleanChatId,
+            enabled: nextSettings.notifyTelegramEnabled !== false,
+          });
+          telegramServerConfiguredRef.current = syncRes.telegramConfigured;
+        }
+      }
+      saveSiteSettings(nextSettings);
+      onUpdateSiteSettings(nextSettings);
+      setDraftSecrets(cleanedSecrets);
+      draftSecretsRef.current = cleanedSecrets;
+      playSuccessSound();
+      setStatusMsg('টেলিগ্রাম বট টোকেন ও চ্যাট আইডি স্থায়ীভাবে সেভ হয়েছে এবং অটো অ্যালার্ট চালু হয়েছে!');
+      return true;
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(
+        err instanceof Error ? err.message : 'টেলিগ্রাম সেটিংস সেভ করতে সমস্যা হয়েছে।'
       );
       return false;
     }
@@ -1374,115 +1504,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     );
   }
 
-  if (!isAdminVerified) {
-    return (
-      <div className="max-w-md mx-auto bg-[#111622] border border-amber-500/30 rounded-2xl p-6 sm:p-8 text-center space-y-4 shadow-xl">
-        <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 text-amber-400 flex items-center justify-center mx-auto">
-          <Lock className="w-7 h-7" />
-        </div>
-        <div className="space-y-1.5">
-          <h1 className="text-lg font-black text-white">অ্যাডমিন প্যানেল সুরক্ষিত</h1>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            ডাটাবেস নিরাপত্তার জন্য প্রথমে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে যাচাই করুন। এরপর ইউজারনেম ও পাসওয়ার্ড দিয়ে প্যানেলে প্রবেশ করতে পারবেন।
-          </p>
-        </div>
-
-        {firebaseUser && (
-          <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-bold space-y-2">
-            <div>বর্তমান ইমেইল ({firebaseUser.email}) অ্যাডমিন হিসেবে অনুমোদিত নয়।</div>
-            <button
-              type="button"
-              onClick={() => signOut(auth)}
-              className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>অন্য অ্যাকাউন্ট দিয়ে সাইন আউট করুন</span>
-            </button>
-          </div>
-        )}
-
-        {statusMsg && (
-          <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-100 text-xs font-bold space-y-2.5 text-left">
-            <div>{statusMsg}</div>
-            {unauthorizedHost && (
-              <div className="space-y-2 pt-1 border-t border-amber-400/20">
-                <div className="flex items-center gap-2 bg-[#0A0E17] border border-white/15 rounded-lg px-2.5 py-2">
-                  <code className="text-[11px] font-mono text-amber-300 truncate flex-1">
-                    {unauthorizedHost}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(unauthorizedHost);
-                      setCopiedHost(true);
-                      setTimeout(() => setCopiedHost(false), 1800);
-                    }}
-                    className="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
-                  >
-                    {copiedHost ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedHost ? 'কপি হয়েছে' : 'কপি'}</span>
-                  </button>
-                </div>
-                <a
-                  href="https://console.firebase.google.com/project/gen-lang-client-0318251266/authentication/settings"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-2 px-3 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <span>Firebase Authorized Domains খুলুন</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-                <p className="text-[11px] text-slate-300 font-medium leading-relaxed">
-                  ওপেন করে <b>Authorized domains → Add domain</b>-এ ডোমেইনটি বসিয়ে <b>Add</b> দিন, তারপর এখানে এসে আবার গুগল দিয়ে লগইন করুন।
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="space-y-2.5 pt-1">
-          <button
-            type="button"
-            disabled={loadingAuth}
-            onClick={handleGoogleLogin}
-            className="w-full py-3 rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-110 disabled:opacity-60 text-slate-950 font-black text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20"
-          >
-            <LogIn className="w-4 h-4" />
-            <span>{loadingAuth ? 'ভেরিফাই হচ্ছে...' : 'Google দিয়ে অ্যাডমিন যাচাই'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onBackHome}
-            className="w-full py-2.5 rounded-xl bg-white/8 hover:bg-white/14 border border-white/10 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-amber-400" />
-            <span>হোম পেজে ফিরে যান</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (loadingPanelCreds) {
-    return (
-      <div className="max-w-md mx-auto bg-[#111622] border border-amber-500/25 rounded-2xl p-8 text-center space-y-3 shadow-xl">
-        <ShieldCheck className="w-10 h-10 text-amber-400 mx-auto" />
-        <h2 className="text-base font-black text-white">নিরাপত্তা তথ্য লোড হচ্ছে...</h2>
-        <p className="text-xs text-slate-400">অনুগ্রহ করে একটু অপেক্ষা করুন।</p>
-      </div>
-    );
-  }
-
-  if (!isPanelUnlocked) {
+  if (!isAdminVerified || !isPanelUnlocked) {
     return (
       <AdminAuthGate
+        logoUrl={siteSettings.siteLogoUrl?.trim() || DEFAULT_SITE_LOGO_URL}
+        siteName={siteSettings.siteName || '11xbdts'}
+        isCloudAdminVerified={isAdminVerified}
+        loadingCloudCreds={isAdminVerified && loadingPanelCreds}
+        loadingGoogleAuth={loadingAuth}
+        wrongEmailSignedIn={firebaseUser && !isAdminVerified ? firebaseUser.email : null}
+        statusMsg={statusMsg}
+        unauthorizedHost={unauthorizedHost}
         storedCreds={panelCreds}
         adminEmail={firebaseUser?.email}
+        pendingLogin={pendingLogin}
+        onClearPendingLogin={() => setPendingLogin(null)}
+        onRequestGoogleAuth={handleGoogleLogin}
         onCredentialsSaved={(creds) => setPanelCreds(creds)}
         onUnlocked={() => setIsPanelUnlocked(true)}
         onBackHome={onBackHome}
         onGoogleSignOut={() => {
+          setPendingLogin(null);
           setIsPanelUnlocked(false);
           signOut(auth);
         }}
@@ -1808,6 +1850,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               saving={savingSettings}
               onSaveAll={handleSaveSiteSettings}
               onSaveNtfy={handleSaveNtfyConfig}
+              onSaveTelegram={handleSaveTelegramConfig}
               onResetDefaults={() => {
                 playClickSound();
                 setDraftSettings(DEFAULT_SITE_SETTINGS);
