@@ -317,6 +317,51 @@ export async function syncTelegramConfigToServer(params: {
   }
 }
 
+export async function sendTelegramViaServerOrDirect(params: {
+  siteName: string;
+  event: AdminAlertPayload;
+  fallbackText: string;
+  token: string;
+  chatId: string;
+}): Promise<NotifyChannelResult> {
+  const token = (params.token || '').trim();
+  const chatId = (params.chatId || '').trim();
+  if (!token || !chatId) {
+    return { ok: false, skipped: true, error: 'Bot Token এবং Chat ID দেওয়া হয়নি।' };
+  }
+
+  try {
+    const res = await fetch('/api/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        siteName: params.siteName || '11xbdts',
+        channels: { telegram: true, ntfy: false },
+        event: params.event,
+      }),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as {
+        deduplicated?: boolean;
+        telegram?: NotifyChannelResult;
+      };
+      if (data.deduplicated || data.telegram?.ok) {
+        return { ok: true };
+      }
+    }
+  } catch {
+    // Fall through to direct Telegram Bot API push
+  }
+
+  return sendDirectTelegramPush({
+    token,
+    chatId,
+    text: params.fallbackText,
+  });
+}
+
 export async function sendDirectNtfyPush(params: {
   topic: string;
   server?: string;

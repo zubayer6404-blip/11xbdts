@@ -377,7 +377,7 @@ const QUIZ_MAX_PER_IP = 15;
 const QUIZ_MAX_GLOBAL = 120;
 const NOTIFY_MAX_PER_IP = 1000;
 const NOTIFY_MAX_GLOBAL = 5000;
-const NOTIFY_DEDUP_MS = 3_000;
+const NOTIFY_DEDUP_MS = 10_000;
 const TEST_MAX_PER_WINDOW = 6;
 
 function getClientIp(req: Request): string {
@@ -637,10 +637,15 @@ async function sendTelegramAlert(text: string): Promise<ChannelSendResult> {
       signal: AbortSignal.timeout(8000),
     });
     if (!resp.ok) {
+      console.warn(`[notify/telegram] sendMessage failed with status ${resp.status}`);
       return { ok: false, error: `Telegram error (${resp.status})` };
     }
     return { ok: true };
-  } catch {
+  } catch (err) {
+    console.warn(
+      '[notify/telegram] connection error:',
+      err instanceof Error ? err.message : 'unknown'
+    );
     return { ok: false, error: 'Telegram সংযোগ ব্যর্থ হয়েছে' };
   }
 }

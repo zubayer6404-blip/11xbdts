@@ -78,7 +78,7 @@ import {
   getOrCreateStarterNtfyTopic,
   isValidNtfyTopic,
   sendDirectNtfyPush,
-  sendDirectTelegramPush,
+  sendTelegramViaServerOrDirect,
   syncTelegramConfigToServer,
 } from '../utils/notify';
 import {
@@ -235,7 +235,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const draftSecretsRef = useRef<AdminSecretSettings>(draftSecrets);
   const siteSettingsRef = useRef<SiteSettings>(siteSettings);
-  const telegramServerConfiguredRef = useRef(false);
+  const usersByIdRef = useRef<Map<string, CloudUserRecord>>(new Map());
   const seenTxIdsRef = useRef<Set<string>>(new Set());
   const seenUserUidsRef = useRef<Set<string>>(new Set());
   const seenTicketIdsRef = useRef<Set<string>>(new Set());
@@ -308,6 +308,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
     const unsubData = subscribeAdminCloudData(
       (users) => {
+        const nextUserMap = new Map<string, CloudUserRecord>();
+        users.forEach((u) => nextUserMap.set(u.uid, u));
+        usersByIdRef.current = nextUserMap;
         setCloudUsers(users);
         saveCachedAdminCloudUsers(users);
         if (!usersSeededRef.current) {
@@ -325,7 +328,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           const tgToken = (sec.notifyTelegramBotToken || '').trim();
           const tgChatId = (sec.notifyTelegramChatId || '').trim();
           const canPushTgRegister =
-            !telegramServerConfiguredRef.current &&
             st.notifyTelegramEnabled !== false &&
             st.notifyOnRegister !== false &&
             Boolean(tgToken && tgChatId);
@@ -345,7 +347,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               });
             }
             if (canPushTgRegister) {
-              void sendDirectTelegramPush({ token: tgToken, chatId: tgChatId, text: msgBody });
+              void sendTelegramViaServerOrDirect({
+                siteName: st.siteName || '11xbdts',
+                event: {
+                  type: 'REGISTER',
+                  username: u.username,
+                  phone: u.phone || undefined,
+                  referralCode: u.referralCode || undefined,
+                },
+                fallbackText: msgBody,
+                token: tgToken,
+                chatId: tgChatId,
+              });
             }
           });
         }
@@ -380,15 +393,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           const tgToken = (sec.notifyTelegramBotToken || '').trim();
           const tgChatId = (sec.notifyTelegramChatId || '').trim();
           const canPushTg =
-            !telegramServerConfiguredRef.current &&
-            st.notifyTelegramEnabled !== false &&
-            Boolean(tgToken && tgChatId);
+            st.notifyTelegramEnabled !== false && Boolean(tgToken && tgChatId);
           txs.forEach((t) => {
             if (seenTxIdsRef.current.has(t.id)) return;
             seenTxIdsRef.current.add(t.id);
             if (t.status !== 'PENDING') return;
+            const resolvedName =
+              usersByIdRef.current.get(t.userId)?.username || t.userId || 'অজানা';
             if (t.type === 'DEPOSIT' && st.notifyOnDeposit !== false) {
-              const depBody = `💰 নতুন ডিপোজিট রিকোয়েস্ট (${st.siteName || '11xbdts'})\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nপ্রেরক নম্বর: ${t.senderPhone || '-'}\nTrxID: ${t.trxId || 'নেই'}`;
+              const depBody = `💰 নতুন ডিপোজিট রিকোয়েস্ট (${st.siteName || '11xbdts'})\nইউজার: ${resolvedName}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nপ্রেরক নম্বর: ${t.senderPhone || '-'}\nTrxID: ${t.trxId || 'নেই'}`;
               if (canPush) {
                 void sendDirectNtfyPush({
                   topic,
@@ -401,10 +414,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 });
               }
               if (canPushTg) {
-                void sendDirectTelegramPush({ token: tgToken, chatId: tgChatId, text: depBody });
+                void sendTelegramViaServerOrDirect({
+                  siteName: st.siteName || '11xbdts',
+                  event: {
+                    type: 'DEPOSIT',
+                    username: resolvedName,
+                    amount: t.amount,
+                    method: t.method || undefined,
+                    senderPhone: t.senderPhone || undefined,
+                    trxId: t.trxId || undefined,
+                  },
+                  fallbackText: depBody,
+                  token: tgToken,
+                  chatId: tgChatId,
+                });
               }
             } else if (t.type === 'WITHDRAW' && st.notifyOnWithdraw !== false) {
-              const wdBody = `💸 নতুন উইথড্র আবেদন (${st.siteName || '11xbdts'})\nইউজার ID: ${t.userId || 'অজানা'}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nরিসিভার নম্বর: ${t.receiverPhone || '-'}`;
+              const wdBody = `💸 নতুন উইথড্র আবেদন (${st.siteName || '11xbdts'})\nইউজার: ${resolvedName}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nরিসিভার নম্বর: ${t.receiverPhone || '-'}`;
               if (canPush) {
                 void sendDirectNtfyPush({
                   topic,
@@ -417,7 +443,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 });
               }
               if (canPushTg) {
-                void sendDirectTelegramPush({ token: tgToken, chatId: tgChatId, text: wdBody });
+                void sendTelegramViaServerOrDirect({
+                  siteName: st.siteName || '11xbdts',
+                  event: {
+                    type: 'WITHDRAW',
+                    username: resolvedName,
+                    amount: t.amount,
+                    method: t.method || undefined,
+                    receiverPhone: t.receiverPhone || undefined,
+                  },
+                  fallbackText: wdBody,
+                  token: tgToken,
+                  chatId: tgChatId,
+                });
               }
             }
           });
@@ -444,7 +482,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           const tgToken = (sec.notifyTelegramBotToken || '').trim();
           const tgChatId = (sec.notifyTelegramChatId || '').trim();
           const canPushTgSupport =
-            !telegramServerConfiguredRef.current &&
             st.notifyTelegramEnabled !== false &&
             st.notifyOnSupport !== false &&
             Boolean(tgToken && tgChatId);
@@ -464,7 +501,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               });
             }
             if (canPushTgSupport) {
-              void sendDirectTelegramPush({ token: tgToken, chatId: tgChatId, text: supBody });
+              void sendTelegramViaServerOrDirect({
+                siteName: st.siteName || '11xbdts',
+                event: {
+                  type: 'SUPPORT',
+                  username: tk.username || 'অজানা',
+                  phone: tk.phone || undefined,
+                  message: tk.message,
+                },
+                fallbackText: supBody,
+                token: tgToken,
+                chatId: tgChatId,
+              });
             }
           });
         }
@@ -489,11 +537,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     adminLoadSecretsFromFirestore().then((sec) => {
       const savedTopic = (sec.notifyNtfyTopic || '').trim();
       const savedServer = (sec.notifyNtfyServer || 'https://ntfy.sh').trim() || 'https://ntfy.sh';
-      setDraftSecrets((prev) => ({
-        ...sec,
-        notifyNtfyTopic:
-          savedTopic || prev.notifyNtfyTopic?.trim() || getOrCreateStarterNtfyTopic(),
-      }));
+      setDraftSecrets((prev) => {
+        const next: AdminSecretSettings = {
+          ...sec,
+          notifyNtfyTopic:
+            savedTopic || prev.notifyNtfyTopic?.trim() || getOrCreateStarterNtfyTopic(),
+        };
+        draftSecretsRef.current = next;
+        return next;
+      });
       if (
         isValidNtfyTopic(savedTopic) &&
         ((siteSettingsRef.current.notifyNtfyTopic || '').trim() !== savedTopic ||
@@ -526,11 +578,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               enabled: siteSettingsRef.current.notifyTelegramEnabled !== false,
             })
           )
-          .then((res) => {
-            telegramServerConfiguredRef.current = res.telegramConfigured;
-          })
           .catch(() => {
-            telegramServerConfiguredRef.current = false;
+            // Direct fallback remains active automatically
           });
       }
     });
@@ -1349,13 +1398,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       if (firebaseUser) {
         const idToken = await firebaseUser.getIdToken().catch(() => '');
         if (idToken) {
-          const syncRes = await syncTelegramConfigToServer({
+          await syncTelegramConfigToServer({
             idToken,
             token: draftSecrets.notifyTelegramBotToken,
             chatId: draftSecrets.notifyTelegramChatId,
             enabled: cleaned.notifyTelegramEnabled !== false,
           });
-          telegramServerConfiguredRef.current = syncRes.telegramConfigured;
         }
       }
       saveSiteSettings(cleaned);
@@ -1435,13 +1483,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       if (firebaseUser) {
         const idToken = await firebaseUser.getIdToken().catch(() => '');
         if (idToken) {
-          const syncRes = await syncTelegramConfigToServer({
+          await syncTelegramConfigToServer({
             idToken,
             token: cleanToken,
             chatId: cleanChatId,
             enabled: nextSettings.notifyTelegramEnabled !== false,
           });
-          telegramServerConfiguredRef.current = syncRes.telegramConfigured;
         }
       }
       saveSiteSettings(nextSettings);
