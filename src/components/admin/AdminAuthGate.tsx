@@ -495,7 +495,7 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
                     : 'LOGIN TO DASHBOARD'}
               </button>
 
-              <div className="text-center pt-1">
+              <div className="text-center pt-1 space-y-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -508,6 +508,11 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
                 >
                   Forgot Password? (পাসওয়ার্ড ফরগেট)
                 </button>
+                {!isCloudAdminVerified && (
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    নতুন ডিভাইসে প্রথমবার নিরাপত্তার জন্য একবার মালিকের জিমেইল যাচাই হবে।
+                  </p>
+                )}
               </div>
             </form>
           ) : (

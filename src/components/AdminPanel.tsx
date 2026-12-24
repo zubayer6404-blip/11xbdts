@@ -250,6 +250,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const [panelCreds, setPanelCreds] = useState<StoredAdminPanelCredentials | null>(null);
   const [loadingPanelCreds, setLoadingPanelCreds] = useState(false);
+  const [panelCredsLoaded, setPanelCredsLoaded] = useState(false);
   const [isPanelUnlocked, setIsPanelUnlocked] = useState(false);
 
   useEffect(() => {
@@ -257,10 +258,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setPanelCreds(null);
       setIsPanelUnlocked(false);
       setLoadingPanelCreds(false);
+      setPanelCredsLoaded(false);
       return;
     }
     let cancelled = false;
     setLoadingPanelCreds(true);
+    setPanelCredsLoaded(false);
     adminLoadPanelCredentials()
       .then((creds) => {
         if (!cancelled) setPanelCreds(creds);
@@ -269,7 +272,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         if (!cancelled) setPanelCreds(null);
       })
       .finally(() => {
-        if (!cancelled) setLoadingPanelCreds(false);
+        if (!cancelled) {
+          setLoadingPanelCreds(false);
+          setPanelCredsLoaded(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -1510,7 +1516,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         logoUrl={siteSettings.siteLogoUrl?.trim() || DEFAULT_SITE_LOGO_URL}
         siteName={siteSettings.siteName || '11xbdts'}
         isCloudAdminVerified={isAdminVerified}
-        loadingCloudCreds={isAdminVerified && loadingPanelCreds}
+        loadingCloudCreds={isAdminVerified && (!panelCredsLoaded || loadingPanelCreds)}
         loadingGoogleAuth={loadingAuth}
         wrongEmailSignedIn={firebaseUser && !isAdminVerified ? firebaseUser.email : null}
         statusMsg={statusMsg}
