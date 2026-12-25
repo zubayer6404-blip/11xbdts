@@ -164,38 +164,61 @@ export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<R
     return jsonResponse({ ok: false, error: 'Invalid event type' }, 400);
   }
 
-  const dedupKey = eventId
+  const baseDedupKey = eventId
     ? `${type}:id:${eventId}`
     : `${type}:${username}:${phone}:${senderPhone}:${receiverPhone}:${amountText}:${method}:${trxId}:${desiredCode}:${message.slice(0, 60)}`;
   const dedupTtlMs = eventId ? NOTIFY_EVENT_ID_DEDUP_MS : NOTIFY_DEDUP_MS;
+  const tgKey = `tg:${baseDedupKey}`;
+  const ntfyKey = `ntfy:${baseDedupKey}`;
 
-  if (hasRecentSuccess(dedupKey) || inFlightKeys.has(dedupKey)) {
+  const tgAlreadySent = wantTelegram && hasRecentSuccess(tgKey);
+  const tgInFlight = wantTelegram && inFlightKeys.has(tgKey);
+  const ntfyAlreadySent = wantNtfy && hasRecentSuccess(ntfyKey);
+  const ntfyInFlight = wantNtfy && inFlightKeys.has(ntfyKey);
+
+  const shouldSendTg = wantTelegram && !tgAlreadySent && !tgInFlight;
+  const shouldSendNtfy = wantNtfy && !ntfyAlreadySent && !ntfyInFlight;
+
+  if (!shouldSendTg && !shouldSendNtfy) {
     return jsonResponse({ ok: true, deduplicated: true });
   }
 
-  inFlightKeys.add(dedupKey);
+  if (shouldSendTg) inFlightKeys.add(tgKey);
+  if (shouldSendNtfy) inFlightKeys.add(ntfyKey);
   try {
     const finalMessage = bodyLines.join('\n');
     const [telegram, ntfy] = await Promise.all([
-      wantTelegram
+      shouldSendTg
         ? sendTelegramAlert(context.env, finalMessage)
-        : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
-      wantNtfy
+        : Promise.resolve(
+            tgAlreadySent
+              ? ({ ok: true } as ChannelSendResult)
+              : ({ ok: false, skipped: true } as ChannelSendResult)
+          ),
+      shouldSendNtfy
         ? sendNtfyAlert(context.env, titleAscii, finalMessage, priority, tags)
-        : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
+        : Promise.resolve(
+            ntfyAlreadySent
+              ? ({ ok: true } as ChannelSendResult)
+              : ({ ok: false, skipped: true } as ChannelSendResult)
+          ),
     ]);
 
-    const anyOk = telegram.ok || ntfy.ok;
-    if (anyOk) {
-      recordSuccess(dedupKey, dedupTtlMs);
+    if (shouldSendTg && telegram.ok) {
+      recordSuccess(tgKey, dedupTtlMs);
+    }
+    if (shouldSendNtfy && ntfy.ok) {
+      recordSuccess(ntfyKey, dedupTtlMs);
     }
 
+    const anyOk = telegram.ok || ntfy.ok;
     return jsonResponse({
       ok: anyOk,
       telegram,
       ntfy,
     });
   } finally {
-    inFlightKeys.delete(dedupKey);
+    if (shouldSendTg) inFlightKeys.delete(tgKey);
+    if (shouldSendNtfy) inFlightKeys.delete(ntfyKey);
   }
 }

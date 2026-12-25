@@ -708,9 +708,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     );
   };
 
+  const hasRecentRedirectReturnFlag = (): boolean => {
+    try {
+      if (window.sessionStorage.getItem('11xbdts_admin_redirect_return_v1') === '1') {
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const raw = window.localStorage.getItem('11xbdts_admin_redirect_return_v1');
+      if (raw) {
+        const ts = Number(raw);
+        if (Number.isFinite(ts) && Date.now() - ts < 5 * 60_000) return true;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  };
+
   const clearRedirectSessionFlags = () => {
     try {
       window.sessionStorage.removeItem('11xbdts_admin_redirect_return_v1');
+    } catch {
+      // ignore
+    }
+    try {
+      window.localStorage.removeItem('11xbdts_admin_redirect_return_v1');
     } catch {
       // ignore
     }
@@ -732,6 +757,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     } catch {
       // ignore storage errors on restricted browsers
     }
+    try {
+      window.localStorage.setItem('11xbdts_admin_redirect_return_v1', String(Date.now()));
+    } catch {
+      // ignore storage errors on restricted browsers
+    }
   };
 
   const formatAuthError = (
@@ -747,7 +777,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
     if (code === 'auth/popup-blocked') {
       return {
-        text: 'এই ব্রাউজারে পপআপ ব্লক করা হয়েছে। নিচের "একই ট্যাবে গুগল দিয়ে সাইন-ইন করুন" বাটনে চাপুন।',
+        text: 'এই ব্রাউজারে পপআপ ব্লক করা হয়েছে। নিচের "একই ট্যাবে গুগল দিয়ে সাইন-ইন" বাটন অথবা Chrome ব্রাউজারে খুলুন।',
         isPopup: true,
       };
     }
@@ -757,13 +787,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
       return {
-        text: 'এই ব্রাউজারে পপআপ দিয়ে সাইন-ইন সম্পন্ন হয়নি। নিচের "একই ট্যাবে গুগল দিয়ে সাইন-ইন করুন" বাটনে চাপুন অথবা Chrome ব্রাউজারে লিংকটি খুলুন।',
+        text: 'এই ব্রাউজারে পপআপ দিয়ে সাইন-ইন সম্পন্ন হয়নি। "একই ট্যাবে গুগল দিয়ে সাইন-ইন" বাটনে চাপুন অথবা নিচের বাটন দিয়ে Chrome ব্রাউজারে খুলুন।',
         isPopup: true,
       };
     }
-    if (code === 'auth/missing-initial-state' || code === 'auth/web-storage-unsupported') {
+    if (
+      code === 'auth/missing-initial-state' ||
+      code === 'auth/web-storage-unsupported' ||
+      code === 'auth/internal-error' ||
+      code === 'auth/timeout'
+    ) {
       return {
-        text: 'UC/মোবাইল ব্রাউজারের কুকি বা থার্ড-পার্টি স্টোরেজ ব্লক থাকায় রিডাইরেক্ট যাচাই সম্পন্ন হয়নি। ব্রাউজারে থার্ড-পার্টি কুকি/স্টোরেজ চালু করুন, পপআপ দিয়ে চেষ্টা করুন, অথবা নিচের লিংক কপি করে Chrome-এ খুলুন।',
+        text: 'UC/মোবাইল ব্রাউজারের কুকি বা থার্ড-পার্টি স্টোরেজ ব্লক থাকায় Google সাইন-ইন যাচাই সম্পন্ন হয়নি। পপআপ দিয়ে চেষ্টা করুন অথবা নিচের বাটন দিয়ে Chrome ব্রাউজারে খুলুন।',
         isPopup: true,
         isStorage: true,
       };
@@ -778,14 +813,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   useEffect(() => {
     let active = true;
+    const wasRedirectReturn = hasRecentRedirectReturnFlag();
     getRedirectResult(auth)
       .then((res) => {
         clearRedirectSessionFlags();
-        if (active && res?.user) {
+        if (!active) return;
+        if (res?.user) {
           setPopupIssue(false);
           setStorageIssue(false);
           setStatusMsg('');
           playSuccessSound();
+        } else if (wasRedirectReturn && !auth.currentUser) {
+          setPopupIssue(true);
+          setStorageIssue(true);
+          setStatusMsg(
+            'UC/মোবাইল ব্রাউজার থার্ড-পার্টি কুকি/স্টোরেজ ব্লক করায় রিডাইরেক্ট লগইন সম্পন্ন হয়নি। নিচের পপআপ বাটন দিয়ে চেষ্টা করুন অথবা Chrome ব্রাউজারে খুলুন।'
+          );
         }
       })
       .catch((err: unknown) => {
@@ -875,10 +918,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleGoogleLogin = async (pending?: { username: string; password: string }) => {
-    if (isRedirectPreferredBrowser()) {
-      await handleGoogleRedirectLogin(pending);
-      return;
-    }
     await handleGooglePopupLogin(pending);
   };
 

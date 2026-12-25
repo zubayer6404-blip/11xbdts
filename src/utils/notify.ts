@@ -237,7 +237,7 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
       });
     };
 
-    const postToServer = async (): Promise<{
+    const postToServer = async (retryTelegramOnly = false): Promise<{
       ok: boolean;
       retryable: boolean;
       needNtfyFallback: boolean;
@@ -251,17 +251,21 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
             siteName,
             channels: {
               telegram: telegramEnabled,
-              ntfy: ntfyEnabled,
+              ntfy: retryTelegramOnly ? false : ntfyEnabled,
             },
             event: payload,
           }),
         });
         if (!res.ok) {
-          return { ok: false, retryable: res.status >= 500 || res.status === 429, needNtfyFallback: true };
+          return {
+            ok: false,
+            retryable: res.status >= 500 || res.status === 429,
+            needNtfyFallback: !retryTelegramOnly,
+          };
         }
         const ct = res.headers.get('content-type') || '';
         if (!ct.includes('application/json')) {
-          return { ok: false, retryable: false, needNtfyFallback: true };
+          return { ok: false, retryable: false, needNtfyFallback: !retryTelegramOnly };
         }
         const data = (await res.json()) as {
           ok?: boolean;
@@ -273,27 +277,27 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
           return { ok: true, retryable: false, needNtfyFallback: false };
         }
         const tgFailed = telegramEnabled && (!data.telegram || !data.telegram.ok);
-        const ntfyFailed = ntfyEnabled && data.ntfy && !data.ntfy.ok;
+        const ntfyFailed = !retryTelegramOnly && ntfyEnabled && data.ntfy && !data.ntfy.ok;
         const retryableTg = Boolean(
           tgFailed && data.telegram && !data.telegram.skipped
         );
         return {
           ok: Boolean(data.ok) && !tgFailed,
           retryable: retryableTg,
-          needNtfyFallback: Boolean(!data.ok || tgFailed || ntfyFailed),
+          needNtfyFallback: !retryTelegramOnly && Boolean(!data.ok || tgFailed || ntfyFailed),
         };
       } catch {
-        return { ok: false, retryable: true, needNtfyFallback: true };
+        return { ok: false, retryable: true, needNtfyFallback: !retryTelegramOnly };
       }
     };
 
-    void postToServer().then((first) => {
+    void postToServer(false).then((first) => {
       if (first.needNtfyFallback) {
         triggerDirectFallback();
       }
-      if (!first.ok && first.retryable) {
+      if (!first.ok && first.retryable && telegramEnabled) {
         setTimeout(() => {
-          void postToServer();
+          void postToServer(true);
         }, 1500);
       }
     });

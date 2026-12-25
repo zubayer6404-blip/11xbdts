@@ -974,38 +974,58 @@ app.post('/api/notify', async (req: Request, res: Response) => {
     return;
   }
 
-  const dedupKey = eventId
+  const baseDedupKey = eventId
     ? `${type}:id:${eventId}`
     : `${type}:${username}:${phone}:${senderPhone}:${receiverPhone}:${amountText}:${method}:${trxId}:${desiredCode}:${message.slice(0, 60)}`;
   const dedupTtlMs = eventId ? NOTIFY_EVENT_ID_DEDUP_MS : NOTIFY_DEDUP_MS;
+  const tgKey = `tg:${baseDedupKey}`;
+  const ntfyKey = `ntfy:${baseDedupKey}`;
 
-  if (hasRecentSuccessfulNotify(dedupKey) || inFlightNotifyKeys.has(dedupKey)) {
+  const tgAlreadySent = wantTelegram && hasRecentSuccessfulNotify(tgKey);
+  const tgInFlight = wantTelegram && inFlightNotifyKeys.has(tgKey);
+  const ntfyAlreadySent = wantNtfy && hasRecentSuccessfulNotify(ntfyKey);
+  const ntfyInFlight = wantNtfy && inFlightNotifyKeys.has(ntfyKey);
+
+  const shouldSendTg = wantTelegram && !tgAlreadySent && !tgInFlight;
+  const shouldSendNtfy = wantNtfy && !ntfyAlreadySent && !ntfyInFlight;
+
+  if (!shouldSendTg && !shouldSendNtfy) {
     res.json({ ok: true, deduplicated: true });
     return;
   }
 
-  inFlightNotifyKeys.add(dedupKey);
+  if (shouldSendTg) inFlightNotifyKeys.add(tgKey);
+  if (shouldSendNtfy) inFlightNotifyKeys.add(ntfyKey);
   try {
     const finalMessage = bodyLines.join('\n');
 
     const [telegram, ntfy] = await Promise.all([
-      wantTelegram
+      shouldSendTg
         ? sendTelegramAlert(finalMessage)
-        : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
-      wantNtfy
+        : Promise.resolve(
+            tgAlreadySent
+              ? ({ ok: true } as ChannelSendResult)
+              : ({ ok: false, skipped: true } as ChannelSendResult)
+          ),
+      shouldSendNtfy
         ? sendNtfyAlert(titleAscii, finalMessage, priority, tags)
-        : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
+        : Promise.resolve(
+            ntfyAlreadySent
+              ? ({ ok: true } as ChannelSendResult)
+              : ({ ok: false, skipped: true } as ChannelSendResult)
+          ),
     ]);
 
-    const anyOk = telegram.ok || ntfy.ok;
-    // Only record dedup when at least one channel actually delivered the alert,
-    // so a failed server attempt never swallows a later fallback/retry.
-    if (anyOk) {
-      recordSuccessfulNotify(dedupKey, dedupTtlMs);
+    if (shouldSendTg && telegram.ok) {
+      recordSuccessfulNotify(tgKey, dedupTtlMs);
+    }
+    if (shouldSendNtfy && ntfy.ok) {
+      recordSuccessfulNotify(ntfyKey, dedupTtlMs);
     }
 
+    const anyOk = telegram.ok || ntfy.ok;
     console.log(
-      `[notify] type=${type} tg=${telegram.ok ? 'ok' : telegram.skipped ? 'skip' : telegram.error || 'err'} ntfy=${ntfy.ok ? 'ok' : ntfy.skipped ? 'skip' : ntfy.error || 'err'}`
+      `[notify] type=${type} tg=${telegram.ok ? (tgAlreadySent ? 'dedup' : 'ok') : telegram.skipped ? 'skip' : telegram.error || 'err'} ntfy=${ntfy.ok ? (ntfyAlreadySent ? 'dedup' : 'ok') : ntfy.skipped ? 'skip' : ntfy.error || 'err'}`
     );
 
     res.json({
@@ -1014,7 +1034,8 @@ app.post('/api/notify', async (req: Request, res: Response) => {
       ntfy,
     });
   } finally {
-    inFlightNotifyKeys.delete(dedupKey);
+    if (shouldSendTg) inFlightNotifyKeys.delete(tgKey);
+    if (shouldSendNtfy) inFlightNotifyKeys.delete(ntfyKey);
   }
 });
 

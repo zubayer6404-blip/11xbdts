@@ -711,12 +711,17 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                     <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
                     <span>
                       {notifyStatus.telegramEnvPresent && notifyStatus.telegramEnvFormatValid === false
-                        ? 'সার্ভারের TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID ফরম্যাট ভুল আছে'
-                        : 'এই সাইটের সার্ভারে TELEGRAM_BOT_TOKEN ও TELEGRAM_CHAT_ID যুক্ত নেই (তাই প্যানেল বন্ধ থাকলে টেলিগ্রাম যাবে না)'}
+                        ? 'এই সাইটের সার্ভারের TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID ফরম্যাট ভুল আছে'
+                        : `এই লাইভ ডোমেইনের (${typeof window !== 'undefined' ? window.location.origin : ''}) সার্ভারে TELEGRAM_BOT_TOKEN ও TELEGRAM_CHAT_ID যুক্ত নেই।`}
                     </span>
                   </>
                 )}
               </div>
+              {!notifyStatus.telegramConfigured && (
+                <div className="text-[11px] text-rose-200/90 leading-relaxed">
+                  AI Studio-তে যোগ করা Secrets অন্য হোস্টিংয়ে (যেমন Cloudflare Pages) স্বয়ংক্রিয়ভাবে যায় না। আপনার লাইভ হোস্টিংয়ের <strong>Environment Variables / Secrets</strong>-এ <strong>TELEGRAM_BOT_TOKEN</strong> ও <strong>TELEGRAM_CHAT_ID</strong> যোগ করে আবার Deploy করুন—তাহলে অ্যাডমিন প্যানেল বন্ধ থাকলেও সব ডিপোজিট, উইথড্র ও রেজিস্ট্রেশন অ্যালার্ট সাথে সাথে টেলিগ্রামে যাবে।
+                </div>
+              )}
               {notifyStatus.lastTelegramOkAt && (
                 <div className="text-[11px] text-emerald-200/85">
                   সর্বশেষ সফল টেলিগ্রাম বার্তা:{' '}

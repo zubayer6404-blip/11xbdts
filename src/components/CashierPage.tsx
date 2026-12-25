@@ -1061,6 +1061,7 @@ export const CashierPage: React.FC<CashierPageProps> = ({
                 onClick={() => {
                   playClickSound();
                   setSuccessPopup(null);
+                  onBackHome();
                 }}
                 className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#FCD34D] via-[#F59E0B] to-[#D97706] hover:brightness-105 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/20 cursor-pointer transition-all"
               >

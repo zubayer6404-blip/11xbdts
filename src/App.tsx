@@ -213,7 +213,19 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     if (typeof window === 'undefined') return 'home';
     try {
-      if (window.sessionStorage.getItem('11xbdts_admin_redirect_return_v1') === '1') {
+      const hasSessionFlag =
+        window.sessionStorage.getItem('11xbdts_admin_redirect_return_v1') === '1';
+      let hasRecentLocalFlag = false;
+      const localTsRaw = window.localStorage.getItem('11xbdts_admin_redirect_return_v1');
+      if (localTsRaw) {
+        const ts = Number(localTsRaw);
+        if (Number.isFinite(ts) && Date.now() - ts < 5 * 60_000) {
+          hasRecentLocalFlag = true;
+        } else {
+          window.localStorage.removeItem('11xbdts_admin_redirect_return_v1');
+        }
+      }
+      if (hasSessionFlag || hasRecentLocalFlag) {
         if (window.location.pathname !== '/admin') {
           window.history.replaceState(null, '', '/admin');
         }
