@@ -408,8 +408,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         !isValidNtfyTopic(st.notifyNtfyTopic);
       const tgToken = (sec.notifyTelegramBotToken || '').trim();
       const tgChatId = (sec.notifyTelegramChatId || '').trim();
-      const canPushTg =
-        st.notifyTelegramEnabled !== false && Boolean(tgToken && tgChatId);
+      const canPushTg = st.notifyTelegramEnabled !== false;
 
       if (canPushNtfy) {
         void sendDirectNtfyPush({

@@ -258,6 +258,8 @@ export default function App() {
 
   const [soundEnabled] = useState(() => getStoredSoundPreference());
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => getStoredSiteSettings());
+  const siteSettingsRef = useRef<SiteSettings>(siteSettings);
+  siteSettingsRef.current = siteSettings;
   const effectiveGames = React.useMemo(
     () => getEffectiveGames(MINI_GAMES, siteSettings.gameOverrides),
     [siteSettings.gameOverrides]
@@ -786,7 +788,7 @@ export default function App() {
       }
       saveLastSubmittedRequestAmount(curUser.id, 'DEPOSIT', cleanAmount);
       setTransactions((prev) => [newTx, ...prev]);
-      sendAdminAlert(siteSettings, {
+      sendAdminAlert(siteSettingsRef.current, {
         type: 'DEPOSIT',
         eventId: newTx.id,
         username: curUser.name,
@@ -897,7 +899,7 @@ export default function App() {
         prev && prev.id === curUser.id ? { ...prev, balance: cloudRes.balance } : prev
       );
       setTransactions((prev) => [newTx, ...prev]);
-      sendAdminAlert(siteSettings, {
+      sendAdminAlert(siteSettingsRef.current, {
         type: 'WITHDRAW',
         eventId: newTx.id,
         username: curUser.name,
@@ -1247,7 +1249,7 @@ export default function App() {
               if (bonusTx) {
                 setTransactions((prev) => [bonusTx, ...prev]);
               }
-              sendAdminAlert(siteSettings, {
+              sendAdminAlert(siteSettingsRef.current, {
                 type: 'REGISTER',
                 eventId: newUser.id,
                 username: newUser.name,
@@ -1276,7 +1278,7 @@ export default function App() {
               }
             }}
             onAffiliateSubmitted={(aff) => {
-              sendAdminAlert(siteSettings, {
+              sendAdminAlert(siteSettingsRef.current, {
                 type: 'AFFILIATE',
                 eventId: aff.eventId,
                 username: aff.applicantName,

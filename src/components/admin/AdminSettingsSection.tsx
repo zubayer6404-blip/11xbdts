@@ -684,6 +684,64 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             টেলিগ্রাম চ্যাট বা গ্রুপে তৎক্ষণাৎ স্বয়ংক্রিয় মেসেজ চলে আসবে।
           </p>
 
+          {/* Live Server Telegram Status Diagnostic */}
+          <div
+            className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-start justify-between gap-2.5 ${
+              notifyStatus.telegramConfigured && notifyStatus.telegramSource === 'env'
+                ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-100'
+                : notifyStatus.telegramConfigured && notifyStatus.telegramSource === 'runtime'
+                  ? 'bg-amber-500/10 border-amber-400/35 text-amber-100'
+                  : 'bg-rose-500/10 border-rose-400/35 text-rose-100'
+            }`}
+          >
+            <div className="space-y-1 min-w-0 flex-1">
+              <div className="font-black flex items-center gap-1.5">
+                {notifyStatus.telegramConfigured && notifyStatus.telegramSource === 'env' ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>২৪/৭ সার্ভার অটো-টেলিগ্রাম চালু আছে (অ্যাডমিন প্যানেল বন্ধ থাকলেও যাবে)</span>
+                  </>
+                ) : notifyStatus.telegramConfigured && notifyStatus.telegramSource === 'runtime' ? (
+                  <>
+                    <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>সাময়িক সিঙ্ক চালু — স্থায়ীভাবে চালু রাখতে হোস্টিং Secrets-এ টোকেন ও চ্যাট আইডি যোগ করুন</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>
+                      {notifyStatus.telegramEnvPresent && notifyStatus.telegramEnvFormatValid === false
+                        ? 'সার্ভারের TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID ফরম্যাট ভুল আছে'
+                        : 'এই সাইটের সার্ভারে TELEGRAM_BOT_TOKEN ও TELEGRAM_CHAT_ID যুক্ত নেই (তাই প্যানেল বন্ধ থাকলে টেলিগ্রাম যাবে না)'}
+                    </span>
+                  </>
+                )}
+              </div>
+              {notifyStatus.lastTelegramOkAt && (
+                <div className="text-[11px] text-emerald-200/85">
+                  সর্বশেষ সফল টেলিগ্রাম বার্তা:{' '}
+                  {new Date(notifyStatus.lastTelegramOkAt).toLocaleString('en-GB', {
+                    timeZone: 'Asia/Dhaka',
+                  })}
+                </div>
+              )}
+              {notifyStatus.lastTelegramError && (
+                <div className="text-[11px] text-rose-200/90">
+                  সর্বশেষ ত্রুটি: {notifyStatus.lastTelegramError}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                getNotificationStatus().then((st) => setNotifyStatus(st));
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+            >
+              পুনরায় যাচাই
+            </button>
+          </div>
+
           {/* Token & Chat ID Fields */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">

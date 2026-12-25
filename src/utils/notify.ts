@@ -29,6 +29,7 @@ export interface NotifyStatusResponse {
   telegramEnvPresent?: boolean;
   telegramEnvFormatValid?: boolean;
   lastTelegramError?: string | null;
+  lastTelegramOkAt?: string | null;
   ntfyConfigured: boolean;
 }
 
@@ -236,28 +237,31 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
       });
     };
 
-    void fetch('/api/notify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      keepalive: true,
-      body: JSON.stringify({
-        siteName,
-        channels: {
-          telegram: telegramEnabled,
-          ntfy: ntfyEnabled,
-        },
-        event: payload,
-      }),
-    })
-      .then(async (res) => {
+    const postToServer = async (): Promise<{
+      ok: boolean;
+      retryable: boolean;
+      needNtfyFallback: boolean;
+    }> => {
+      try {
+        const res = await fetch('/api/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({
+            siteName,
+            channels: {
+              telegram: telegramEnabled,
+              ntfy: ntfyEnabled,
+            },
+            event: payload,
+          }),
+        });
         if (!res.ok) {
-          triggerDirectFallback();
-          return;
+          return { ok: false, retryable: res.status >= 500 || res.status === 429, needNtfyFallback: true };
         }
         const ct = res.headers.get('content-type') || '';
         if (!ct.includes('application/json')) {
-          triggerDirectFallback();
-          return;
+          return { ok: false, retryable: false, needNtfyFallback: true };
         }
         const data = (await res.json()) as {
           ok?: boolean;
@@ -265,18 +269,34 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
           telegram?: NotifyChannelResult;
           deduplicated?: boolean;
         };
-        if (data.deduplicated) return;
-        if (
-          !data.ok ||
-          (telegramEnabled && data.telegram && !data.telegram.ok) ||
-          (ntfyEnabled && data.ntfy && !data.ntfy.ok)
-        ) {
-          triggerDirectFallback();
+        if (data.deduplicated) {
+          return { ok: true, retryable: false, needNtfyFallback: false };
         }
-      })
-      .catch(() => {
+        const tgFailed = telegramEnabled && (!data.telegram || !data.telegram.ok);
+        const ntfyFailed = ntfyEnabled && data.ntfy && !data.ntfy.ok;
+        const retryableTg = Boolean(
+          tgFailed && data.telegram && !data.telegram.skipped
+        );
+        return {
+          ok: Boolean(data.ok) && !tgFailed,
+          retryable: retryableTg,
+          needNtfyFallback: Boolean(!data.ok || tgFailed || ntfyFailed),
+        };
+      } catch {
+        return { ok: false, retryable: true, needNtfyFallback: true };
+      }
+    };
+
+    void postToServer().then((first) => {
+      if (first.needNtfyFallback) {
         triggerDirectFallback();
-      });
+      }
+      if (!first.ok && first.retryable) {
+        setTimeout(() => {
+          void postToServer();
+        }, 1500);
+      }
+    });
   } catch {
     // Non-blocking
   }
@@ -357,9 +377,6 @@ export async function sendTelegramViaServerOrDirect(params: {
 }): Promise<NotifyChannelResult> {
   const token = (params.token || '').trim();
   const chatId = (params.chatId || '').trim();
-  if (!token || !chatId) {
-    return { ok: false, skipped: true, error: 'Bot Token এবং Chat ID দেওয়া হয়নি।' };
-  }
 
   try {
     const res = await fetch('/api/notify', {
@@ -383,7 +400,11 @@ export async function sendTelegramViaServerOrDirect(params: {
       }
     }
   } catch {
-    // Fall through to direct Telegram Bot API push
+    // Fall through to direct Telegram Bot API push if credentials are present
+  }
+
+  if (!token || !chatId) {
+    return { ok: false, skipped: true, error: 'Bot Token এবং Chat ID দেওয়া হয়নি।' };
   }
 
   return sendDirectTelegramPush({
@@ -525,6 +546,10 @@ export async function getNotificationStatus(): Promise<NotifyStatusResponse> {
       lastTelegramError:
         typeof data.lastTelegramError === 'string' || data.lastTelegramError === null
           ? data.lastTelegramError
+          : undefined,
+      lastTelegramOkAt:
+        typeof data.lastTelegramOkAt === 'string' || data.lastTelegramOkAt === null
+          ? data.lastTelegramOkAt
           : undefined,
       ntfyConfigured: Boolean(data.ntfyConfigured),
     };

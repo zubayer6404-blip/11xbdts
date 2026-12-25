@@ -1004,6 +1004,10 @@ app.post('/api/notify', async (req: Request, res: Response) => {
       recordSuccessfulNotify(dedupKey, dedupTtlMs);
     }
 
+    console.log(
+      `[notify] type=${type} tg=${telegram.ok ? 'ok' : telegram.skipped ? 'skip' : telegram.error || 'err'} ntfy=${ntfy.ok ? 'ok' : ntfy.skipped ? 'skip' : ntfy.error || 'err'}`
+    );
+
     res.json({
       ok: anyOk,
       telegram,
