@@ -65,7 +65,7 @@ interface AdminSettingsSectionProps {
   onSaveAll: (e: React.FormEvent) => Promise<void>;
   onSaveNtfy: () => Promise<boolean>;
   onSaveTelegram: (override?: Partial<AdminSecretSettings>) => Promise<boolean>;
-  onSaveMoreGamesUrl?: (rawUrl: string) => Promise<boolean>;
+  onSaveMoreGamesUrl?: (rawUrl: string) => Promise<{ ok: boolean; error?: string }>;
   onResetDefaults: () => void;
   onOpenTutorials: () => void;
   onStatusMsg: (msg: string) => void;
@@ -1487,13 +1487,13 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
               </label>
               <input
                 type="text"
-                maxLength={160}
+                maxLength={500}
                 value={draftSettings.mainSiteUrl || ''}
                 onChange={(e) => {
                   setMoreUrlFeedback(null);
                   setDraftSettings((prev) => ({ ...prev, mainSiteUrl: e.target.value }));
                 }}
-                placeholder="https://11xbdt.live/"
+                placeholder="https://11xbdt.win/"
                 className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white focus:outline-none focus:border-amber-400"
               />
             </div>
@@ -1505,11 +1505,11 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
                   setSavingMoreUrl(true);
                   setMoreUrlFeedback(null);
                   try {
-                    const ok = await onSaveMoreGamesUrl(draftSettings.mainSiteUrl || '');
+                    const res = await onSaveMoreGamesUrl(draftSettings.mainSiteUrl || '');
                     setMoreUrlFeedback(
-                      ok
+                      res.ok
                         ? { ok: true, msg: 'নতুন লিংক সফলভাবে সেভ ও লাইভে আপডেট হয়েছে!' }
-                        : { ok: false, msg: 'সঠিক ওয়েবসাইট লিংক দিন (যেমন: https://example.com)।' }
+                        : { ok: false, msg: res.error || 'লিংক সেভ করতে সমস্যা হয়েছে।' }
                     );
                   } finally {
                     setSavingMoreUrl(false);

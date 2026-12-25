@@ -8,10 +8,12 @@ import {
   sendTelegramAlert,
 } from './_shared';
 
-const NOTIFY_DEDUP_MS = 3_000;
+const NOTIFY_DEDUP_MS = 10_000;
+const NOTIFY_EVENT_ID_DEDUP_MS = 60_000;
 const RATE_WINDOW_MS = 60_000;
 const NOTIFY_MAX_PER_IP = 1000;
-const recentDedup = new Map<string, number>();
+const recentDedup = new Map<string, { ts: number; ttlMs: number }>();
+const inFlightKeys = new Set<string>();
 const ipHits = new Map<string, number[]>();
 
 function isRateAllowed(ip: string): boolean {
@@ -31,16 +33,22 @@ function isRateAllowed(ip: string): boolean {
   return true;
 }
 
-function isDuplicate(key: string): boolean {
+function hasRecentSuccess(key: string): boolean {
   const now = Date.now();
-  const prev = recentDedup.get(key);
-  if (prev && now - prev < NOTIFY_DEDUP_MS) return true;
-  recentDedup.set(key, now);
-  if (recentDedup.size > 1000) {
+  const entry = recentDedup.get(key);
+  if (!entry) return false;
+  if (now - entry.ts < entry.ttlMs) return true;
+  recentDedup.delete(key);
+  return false;
+}
+
+function recordSuccess(key: string, ttlMs: number): void {
+  const now = Date.now();
+  if (recentDedup.size > 2000) {
     const oldest = recentDedup.keys().next().value;
     if (oldest !== undefined) recentDedup.delete(oldest);
   }
-  return false;
+  recentDedup.set(key, { ts: now, ttlMs });
 }
 
 export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<Response> {
@@ -71,6 +79,7 @@ export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<R
       ? (body.event as Record<string, unknown>)
       : {};
   const type = safeClip(ev.type, 20).toUpperCase();
+  const eventId = safeClip(ev.eventId, 80);
 
   const username = safeClip(ev.username, 64) || 'অজানা';
   const phone = safeClip(ev.phone, 32);
@@ -79,6 +88,7 @@ export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<R
   const receiverPhone = safeClip(ev.receiverPhone, 32);
   const trxId = safeClip(ev.trxId, 64);
   const referralCode = safeClip(ev.referralCode, 32);
+  const desiredCode = safeClip(ev.desiredCode, 32);
   const message = safeClip(ev.message, 400);
   const rawAmount = Number(ev.amount);
   const amountText = Number.isFinite(rawAmount) && rawAmount >= 0 ? `৳${rawAmount.toFixed(0)}` : '';
@@ -101,6 +111,7 @@ export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<R
       ...(senderPhone ? [`প্রেরক নম্বর: ${senderPhone}`] : []),
       ...(trxId ? [`TrxID: ${trxId}`] : ['TrxID: দেওয়া হয়নি']),
       `সময়: ${timeText}`,
+      `👉 অ্যাডমিন প্যানেল থেকে যাচাই করে অ্যাপ্রুভ করুন।`,
     ];
   } else if (type === 'WITHDRAW') {
     titleAscii = `[${siteName}] New Withdraw ${amountTitle}`.trim();
@@ -113,6 +124,7 @@ export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<R
       ...(method ? [`মাধ্যম: ${method}`] : []),
       ...(receiverPhone ? [`রিসিভার নম্বর: ${receiverPhone}`] : []),
       `সময়: ${timeText}`,
+      `👉 অ্যাডমিন প্যানেল থেকে পেমেন্ট সম্পন্ন করুন।`,
     ];
   } else if (type === 'REGISTER') {
     titleAscii = `[${siteName}] New User Registered`;
@@ -136,28 +148,54 @@ export async function onRequestPost(context: PagesContext<NotifyEnv>): Promise<R
       ...(message ? [`বার্তা: ${message}`] : []),
       `সময়: ${timeText}`,
     ];
+  } else if (type === 'AFFILIATE') {
+    titleAscii = `[${siteName}] New Affiliate Application`;
+    tags = ['handshake', 'sparkles'];
+    bodyLines = [
+      `🤝 নতুন এফিলিয়েট/রেফারেল আবেদন (${siteName})`,
+      `নাম: ${username}`,
+      ...(phone ? [`মোবাইল: ${phone}`] : []),
+      ...(desiredCode ? [`পছন্দের কোড: ${desiredCode}`] : []),
+      ...(message ? [`তথ্য: ${message}`] : []),
+      `সময়: ${timeText}`,
+      `👉 অ্যাডমিন প্যানেল থেকে আবেদন যাচাই করুন।`,
+    ];
   } else {
     return jsonResponse({ ok: false, error: 'Invalid event type' }, 400);
   }
 
-  const dedupKey = `${type}:${username}:${phone}:${amountText}:${method}:${trxId}:${message.slice(0, 60)}`;
-  if (isDuplicate(dedupKey)) {
+  const dedupKey = eventId
+    ? `${type}:id:${eventId}`
+    : `${type}:${username}:${phone}:${senderPhone}:${receiverPhone}:${amountText}:${method}:${trxId}:${desiredCode}:${message.slice(0, 60)}`;
+  const dedupTtlMs = eventId ? NOTIFY_EVENT_ID_DEDUP_MS : NOTIFY_DEDUP_MS;
+
+  if (hasRecentSuccess(dedupKey) || inFlightKeys.has(dedupKey)) {
     return jsonResponse({ ok: true, deduplicated: true });
   }
 
-  const finalMessage = bodyLines.join('\n');
-  const [telegram, ntfy] = await Promise.all([
-    wantTelegram
-      ? sendTelegramAlert(context.env, finalMessage)
-      : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
-    wantNtfy
-      ? sendNtfyAlert(context.env, titleAscii, finalMessage, priority, tags)
-      : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
-  ]);
+  inFlightKeys.add(dedupKey);
+  try {
+    const finalMessage = bodyLines.join('\n');
+    const [telegram, ntfy] = await Promise.all([
+      wantTelegram
+        ? sendTelegramAlert(context.env, finalMessage)
+        : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
+      wantNtfy
+        ? sendNtfyAlert(context.env, titleAscii, finalMessage, priority, tags)
+        : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
+    ]);
 
-  return jsonResponse({
-    ok: telegram.ok || ntfy.ok,
-    telegram,
-    ntfy,
-  });
+    const anyOk = telegram.ok || ntfy.ok;
+    if (anyOk) {
+      recordSuccess(dedupKey, dedupTtlMs);
+    }
+
+    return jsonResponse({
+      ok: anyOk,
+      telegram,
+      ntfy,
+    });
+  } finally {
+    inFlightKeys.delete(dedupKey);
+  }
 }

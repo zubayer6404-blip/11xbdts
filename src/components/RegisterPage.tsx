@@ -46,6 +46,13 @@ interface RegisterPageProps {
   regBannerUrl?: string;
   initialRefCode?: string;
   onRegisterSuccess: (user: UserProfile, password: string, bonusTx?: Transaction) => void;
+  onAffiliateSubmitted?: (payload: {
+    eventId: string;
+    applicantName: string;
+    phone: string;
+    desiredCode: string;
+    promotionInfo: string;
+  }) => void;
   onBackHome: () => void;
   onGoLogin?: () => void;
 }
@@ -61,6 +68,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
   regBannerUrl,
   initialRefCode = '',
   onRegisterSuccess,
+  onAffiliateSubmitted,
   onBackHome,
   onGoLogin,
 }) => {
@@ -436,16 +444,28 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
       const reqId = 'aff_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
 
+      const promotionSummary =
+        promotionInfo.trim() ||
+        (isEn ? 'Affiliate promotion application' : 'এফিলিয়েট প্রোমোশন আবেদন');
+
       await submitAffiliateRequestToFirestore({
         id: reqId,
         applicantName: cleanName,
         phone: cleanPhone,
         desiredCode: cleanCode,
         contactChannel: contactChannel.trim() || undefined,
-        promotionInfo:
-          promotionInfo.trim() ||
-          (isEn ? 'Affiliate promotion application' : 'এফিলিয়েট প্রোমোশন আবেদন'),
+        promotionInfo: promotionSummary,
         date: dateStr,
+      });
+
+      onAffiliateSubmitted?.({
+        eventId: reqId,
+        applicantName: cleanName,
+        phone: cleanPhone,
+        desiredCode: cleanCode,
+        promotionInfo: contactChannel.trim()
+          ? `${promotionSummary} (${contactChannel.trim()})`
+          : promotionSummary,
       });
 
       const saved: SavedAffiliateSubmission = {

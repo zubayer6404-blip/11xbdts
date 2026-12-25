@@ -541,7 +541,7 @@ service cloud.firestore {
       data.telegramSupport is string && data.telegramSupport.size() <= 128 &&
       data.supportPhone is string && data.supportPhone.size() <= 32 &&
       data.supportHours is string && data.supportHours.size() <= 64 &&
-      (!('mainSiteUrl' in data) || (data.mainSiteUrl is string && data.mainSiteUrl.size() <= 160)) &&
+      (!('mainSiteUrl' in data) || (data.mainSiteUrl is string && data.mainSiteUrl.size() <= 500)) &&
       data.showMoreGamesButton is bool &&
       data.newsEnabled is bool &&
       data.announcementText is string && data.announcementText.size() <= 300 &&
@@ -552,13 +552,11 @@ service cloud.firestore {
       (!('notifyNtfyEnabled' in data) || data.notifyNtfyEnabled is bool) &&
       (!('notifyNtfyTopic' in data) || (
         data.notifyNtfyTopic is string &&
-        data.notifyNtfyTopic.size() <= 128 &&
-        data.notifyNtfyTopic.matches('^([a-zA-Z0-9_-]{3,128})?$')
+        data.notifyNtfyTopic.size() <= 128
       )) &&
       (!('notifyNtfyServer' in data) || (
         data.notifyNtfyServer is string &&
-        data.notifyNtfyServer.size() <= 200 &&
-        (data.notifyNtfyServer == '' || data.notifyNtfyServer.matches('^https://[^\\s]+$'))
+        data.notifyNtfyServer.size() <= 200
       )) &&
       data.notifyOnDeposit is bool &&
       data.notifyOnWithdraw is bool &&
@@ -757,7 +755,8 @@ service cloud.firestore {
               incoming(),
               getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data
             )
-          )
+          ) ||
+          isValidModeratorUserBalanceUpdate(userId, existing(), incoming())
         );
 
       allow delete: if isValidId(userId) && isAdmin();
@@ -875,7 +874,10 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        isAdmin();
+        (
+          isAdmin() ||
+          isValidModeratorTxUpdate(transactionId, existing(), incoming())
+        );
 
       allow delete: if isValidId(transactionId) && isAdmin();
     }
@@ -955,6 +957,466 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // --- Moderator Panel Helpers & Collections ---
+    function isHex64(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidModeratorConfig(data) {
+      return data.keys().hasAll([
+        'id',
+        'username',
+        'enabled',
+        'balance',
+        'totalApprovedDeposits',
+        'totalApprovedWithdrawals',
+        'totalRejected',
+        'lookupKey',
+        'sessionSecret',
+        'walletKey',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'username',
+        'enabled',
+        'balance',
+        'totalApprovedDeposits',
+        'totalApprovedWithdrawals',
+        'totalRejected',
+        'lookupKey',
+        'sessionSecret',
+        'walletKey',
+        'lastLogId',
+        'updatedAt'
+      ]) &&
+      data.id == 'main' &&
+      data.username is string && data.username.size() >= 3 && data.username.size() <= 40 && data.username.matches('^[a-zA-Z0-9._\\-]+$') &&
+      data.enabled is bool &&
+      data.balance is number && data.balance >= 0 && data.balance <= 100000000 &&
+      data.totalApprovedDeposits is number && data.totalApprovedDeposits >= 0 && data.totalApprovedDeposits <= 1000000000 &&
+      data.totalApprovedWithdrawals is number && data.totalApprovedWithdrawals >= 0 && data.totalApprovedWithdrawals <= 1000000000 &&
+      data.totalRejected is number && data.totalRejected >= 0 && data.totalRejected <= 10000000 &&
+      isHex64(data.lookupKey) &&
+      isHex64(data.sessionSecret) &&
+      isHex64(data.walletKey) &&
+      (!('lastLogId' in data) || (isValidId(data.lastLogId) && data.lastLogId.size() <= 64)) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidModeratorLookup(data) {
+      return data.keys().hasAll(['key', 'sessionSecret', 'walletKey', 'username', 'active', 'updatedAt']) &&
+      data.keys().hasOnly(['key', 'sessionSecret', 'walletKey', 'username', 'active', 'updatedAt']) &&
+      isHex64(data.key) &&
+      isHex64(data.sessionSecret) &&
+      isHex64(data.walletKey) &&
+      data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
+      data.active is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidModeratorWallet(data) {
+      return data.keys().hasAll([
+        'key',
+        'username',
+        'enabled',
+        'balance',
+        'totalApprovedDeposits',
+        'totalApprovedWithdrawals',
+        'totalRejected',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'key',
+        'username',
+        'enabled',
+        'balance',
+        'totalApprovedDeposits',
+        'totalApprovedWithdrawals',
+        'totalRejected',
+        'lastLogId',
+        'updatedAt'
+      ]) &&
+      isHex64(data.key) &&
+      data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
+      data.enabled is bool &&
+      data.balance is number && data.balance >= 0 && data.balance <= 100000000 &&
+      data.totalApprovedDeposits is number && data.totalApprovedDeposits >= 0 && data.totalApprovedDeposits <= 1000000000 &&
+      data.totalApprovedWithdrawals is number && data.totalApprovedWithdrawals >= 0 && data.totalApprovedWithdrawals <= 1000000000 &&
+      data.totalRejected is number && data.totalRejected >= 0 && data.totalRejected <= 10000000 &&
+      (!('lastLogId' in data) || (isValidId(data.lastLogId) && data.lastLogId.size() <= 64)) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidModeratorQueueItem(data) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'username',
+        'type',
+        'amount',
+        'status',
+        'date',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'username',
+        'type',
+        'amount',
+        'method',
+        'senderPhone',
+        'receiverPhone',
+        'trxId',
+        'status',
+        'date',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) && data.id.size() <= 64 &&
+      isValidId(data.userId) &&
+      data.username is string && data.username.size() >= 1 && data.username.size() <= 64 &&
+      data.type is string && data.type in ['DEPOSIT', 'WITHDRAW'] &&
+      data.amount is number && data.amount >= 1 && data.amount <= 10000000 &&
+      (!('method' in data) || (data.method is string && data.method in ['বিকাশ', 'রকেট', 'নগদ', 'উপায়', 'ব্যাংক'])) &&
+      (!('senderPhone' in data) || (data.senderPhone is string && data.senderPhone.size() <= 32)) &&
+      (!('receiverPhone' in data) || (data.receiverPhone is string && data.receiverPhone.size() <= 32)) &&
+      (!('trxId' in data) || (data.trxId is string && data.trxId.size() <= 64)) &&
+      data.status is string && data.status in ['PENDING', 'COMPLETED', 'REJECTED'] &&
+      data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidModeratorLog(data) {
+      return data.keys().hasAll([
+        'id',
+        'action',
+        'actor',
+        'modUsername',
+        'amount',
+        'modBalanceBefore',
+        'modBalanceAfter',
+        'date',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'action',
+        'actor',
+        'modUsername',
+        'modKey',
+        'txId',
+        'userId',
+        'username',
+        'amount',
+        'method',
+        'phoneOrTrx',
+        'modBalanceBefore',
+        'modBalanceAfter',
+        'note',
+        'date',
+        'createdAt'
+      ]) &&
+      isValidId(data.id) && data.id.size() <= 64 &&
+      data.action is string && data.action in [
+        'APPROVE_DEPOSIT',
+        'REJECT_DEPOSIT',
+        'APPROVE_WITHDRAW',
+        'REJECT_WITHDRAW',
+        'ADMIN_CREDIT',
+        'ADMIN_DEBIT',
+        'ADMIN_TOGGLE',
+        'ADMIN_CREDS_UPDATE'
+      ] &&
+      data.actor is string && data.actor in ['MODERATOR', 'ADMIN'] &&
+      data.modUsername is string && data.modUsername.size() >= 3 && data.modUsername.size() <= 40 &&
+      (!('modKey' in data) || isHex64(data.modKey)) &&
+      (!('txId' in data) || (isValidId(data.txId) && data.txId.size() <= 64)) &&
+      (!('userId' in data) || isValidId(data.userId)) &&
+      (!('username' in data) || (data.username is string && data.username.size() <= 64)) &&
+      data.amount is number && data.amount >= 0 && data.amount <= 100000000 &&
+      (!('method' in data) || (data.method is string && data.method.size() <= 32)) &&
+      (!('phoneOrTrx' in data) || (data.phoneOrTrx is string && data.phoneOrTrx.size() <= 120)) &&
+      data.modBalanceBefore is number && data.modBalanceBefore >= 0 && data.modBalanceBefore <= 100000000 &&
+      data.modBalanceAfter is number && data.modBalanceAfter >= 0 && data.modBalanceAfter <= 100000000 &&
+      (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+      data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+      data.createdAt is timestamp;
+    }
+
+    function isModeratorBalanceDeltaOk(log, prev, next, txBefore) {
+      let amt = txBefore.amount;
+      let diff = next.balance - prev.balance;
+      return (
+        log.action == 'APPROVE_DEPOSIT' &&
+        txBefore.type == 'DEPOSIT' &&
+        diff <= (-amt + 0.01) && diff >= (-amt - 0.01) &&
+        next.balance >= 0 &&
+        next.totalApprovedDeposits >= prev.totalApprovedDeposits + amt - 0.01 &&
+        next.totalApprovedDeposits <= prev.totalApprovedDeposits + amt + 0.01 &&
+        next.totalApprovedWithdrawals == prev.totalApprovedWithdrawals &&
+        next.totalRejected == prev.totalRejected
+      ) || (
+        log.action == 'REJECT_DEPOSIT' &&
+        txBefore.type == 'DEPOSIT' &&
+        next.balance == prev.balance &&
+        next.totalApprovedDeposits == prev.totalApprovedDeposits &&
+        next.totalApprovedWithdrawals == prev.totalApprovedWithdrawals &&
+        next.totalRejected == prev.totalRejected + 1
+      ) || (
+        log.action == 'APPROVE_WITHDRAW' &&
+        txBefore.type == 'WITHDRAW' &&
+        diff <= (-amt + 0.01) && diff >= (-amt - 0.01) &&
+        next.balance >= 0 &&
+        next.totalApprovedWithdrawals >= prev.totalApprovedWithdrawals + amt - 0.01 &&
+        next.totalApprovedWithdrawals <= prev.totalApprovedWithdrawals + amt + 0.01 &&
+        next.totalApprovedDeposits == prev.totalApprovedDeposits &&
+        next.totalRejected == prev.totalRejected
+      ) || (
+        log.action == 'REJECT_WITHDRAW' &&
+        txBefore.type == 'WITHDRAW' &&
+        next.balance == prev.balance &&
+        next.totalApprovedDeposits == prev.totalApprovedDeposits &&
+        next.totalApprovedWithdrawals == prev.totalApprovedWithdrawals &&
+        next.totalRejected == prev.totalRejected + 1
+      );
+    }
+
+    function isValidModeratorConfigAtomicUpdate(prev, next) {
+      let logId = next.lastLogId;
+      let log = getAfter(/databases/$(database)/documents/moderatorLogs/$(logId)).data;
+      let txBefore = get(/databases/$(database)/documents/transactions/$(log.txId)).data;
+      let walletAfter = getAfter(/databases/$(database)/documents/moderatorWallet/$(prev.walletKey)).data;
+      return prev.enabled == true &&
+        next.diff(prev).affectedKeys().hasOnly([
+          'balance',
+          'totalApprovedDeposits',
+          'totalApprovedWithdrawals',
+          'totalRejected',
+          'lastLogId',
+          'updatedAt'
+        ]) &&
+        'lastLogId' in next &&
+        isValidId(logId) &&
+        logId.size() <= 64 &&
+        (!('lastLogId' in prev) || logId != prev.lastLogId) &&
+        !exists(/databases/$(database)/documents/moderatorLogs/$(logId)) &&
+        log.actor == 'MODERATOR' &&
+        'modKey' in log && log.modKey == prev.sessionSecret &&
+        log.modBalanceBefore == prev.balance &&
+        log.modBalanceAfter == next.balance &&
+        'txId' in log && isValidId(log.txId) &&
+        'userId' in log && isValidId(log.userId) &&
+        txBefore.status == 'PENDING' &&
+        log.userId == txBefore.userId &&
+        log.amount == txBefore.amount &&
+        isModeratorBalanceDeltaOk(log, prev, next, txBefore) &&
+        walletAfter.balance == next.balance &&
+        walletAfter.totalApprovedDeposits == next.totalApprovedDeposits &&
+        walletAfter.totalApprovedWithdrawals == next.totalApprovedWithdrawals &&
+        walletAfter.totalRejected == next.totalRejected &&
+        walletAfter.lastLogId == next.lastLogId;
+    }
+
+    function isValidModeratorUserBalanceUpdate(userId, prev, next) {
+      let modCfg = get(/databases/$(database)/documents/moderatorConfig/main).data;
+      let modCfgAfter = getAfter(/databases/$(database)/documents/moderatorConfig/main).data;
+      let log = getAfter(/databases/$(database)/documents/moderatorLogs/$(modCfgAfter.lastLogId)).data;
+      let diff = next.balance - prev.balance;
+      return modCfg.enabled == true &&
+        next.diff(prev).affectedKeys().hasOnly(['balance', 'updatedAt']) &&
+        'lastLogId' in modCfgAfter &&
+        (!('lastLogId' in modCfg) || modCfgAfter.lastLogId != modCfg.lastLogId) &&
+        log.actor == 'MODERATOR' &&
+        'modKey' in log && log.modKey == modCfg.sessionSecret &&
+        log.action in ['APPROVE_DEPOSIT', 'REJECT_WITHDRAW'] &&
+        log.userId == userId &&
+        diff >= (log.amount - 0.01) && diff <= (log.amount + 0.01) &&
+        next.balance <= 100000000;
+    }
+
+    function isValidModeratorTxUpdate(transactionId, prev, next) {
+      let modCfg = get(/databases/$(database)/documents/moderatorConfig/main).data;
+      let modCfgAfter = getAfter(/databases/$(database)/documents/moderatorConfig/main).data;
+      let log = getAfter(/databases/$(database)/documents/moderatorLogs/$(modCfgAfter.lastLogId)).data;
+      return modCfg.enabled == true &&
+        prev.type in ['DEPOSIT', 'WITHDRAW'] &&
+        prev.status == 'PENDING' &&
+        next.type == prev.type &&
+        next.amount == prev.amount &&
+        next.status in ['COMPLETED', 'REJECTED'] &&
+        next.diff(prev).affectedKeys().hasOnly(['status', 'title', 'note', 'updatedAt']) &&
+        'lastLogId' in modCfgAfter &&
+        (!('lastLogId' in modCfg) || modCfgAfter.lastLogId != modCfg.lastLogId) &&
+        log.actor == 'MODERATOR' &&
+        'modKey' in log && log.modKey == modCfg.sessionSecret &&
+        log.txId == transactionId &&
+        (
+          (log.action == 'APPROVE_DEPOSIT' && prev.type == 'DEPOSIT' && next.status == 'COMPLETED') ||
+          (log.action == 'REJECT_DEPOSIT' && prev.type == 'DEPOSIT' && next.status == 'REJECTED') ||
+          (log.action == 'APPROVE_WITHDRAW' && prev.type == 'WITHDRAW' && next.status == 'COMPLETED') ||
+          (log.action == 'REJECT_WITHDRAW' && prev.type == 'WITHDRAW' && next.status == 'REJECTED')
+        );
+    }
+
+    function isValidModeratorLogCreate(logId, data) {
+      let modCfg = get(/databases/$(database)/documents/moderatorConfig/main).data;
+      let modCfgAfter = getAfter(/databases/$(database)/documents/moderatorConfig/main).data;
+      let txAfter = getAfter(/databases/$(database)/documents/transactions/$(data.txId)).data;
+      return data.actor == 'MODERATOR' &&
+        data.action in ['APPROVE_DEPOSIT', 'REJECT_DEPOSIT', 'APPROVE_WITHDRAW', 'REJECT_WITHDRAW'] &&
+        modCfg.enabled == true &&
+        'modKey' in data && data.modKey == modCfg.sessionSecret &&
+        'txId' in data && isValidId(data.txId) &&
+        'userId' in data && isValidId(data.userId) &&
+        data.modUsername == modCfg.username &&
+        'lastLogId' in modCfgAfter && modCfgAfter.lastLogId == logId &&
+        txAfter.id == data.txId &&
+        txAfter.userId == data.userId &&
+        txAfter.amount == data.amount &&
+        (
+          (data.action == 'APPROVE_DEPOSIT' && txAfter.type == 'DEPOSIT' && txAfter.status == 'COMPLETED') ||
+          (data.action == 'REJECT_DEPOSIT' && txAfter.type == 'DEPOSIT' && txAfter.status == 'REJECTED') ||
+          (data.action == 'APPROVE_WITHDRAW' && txAfter.type == 'WITHDRAW' && txAfter.status == 'COMPLETED') ||
+          (data.action == 'REJECT_WITHDRAW' && txAfter.type == 'WITHDRAW' && txAfter.status == 'REJECTED')
+        );
+    }
+
+    match /moderatorConfig/{configId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isValidId(configId) &&
+        configId == 'main' &&
+        isAdmin() &&
+        isValidModeratorConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(configId) &&
+        configId == 'main' &&
+        isValidModeratorConfig(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          isValidModeratorConfigAtomicUpdate(existing(), incoming())
+        );
+
+      allow delete: if isValidId(configId) && configId == 'main' && isAdmin();
+    }
+
+    match /moderatorLookup/{lookupKey} {
+      allow get: if isHex64(lookupKey);
+      allow list: if isAdmin();
+
+      allow create, update: if isHex64(lookupKey) &&
+        isAdmin() &&
+        isValidModeratorLookup(incoming()) &&
+        incoming().key == lookupKey &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isHex64(lookupKey) && isAdmin();
+    }
+
+    match /moderatorWallet/{walletKey} {
+      allow get: if isHex64(walletKey);
+      allow list: if isAdmin();
+
+      allow create: if isHex64(walletKey) &&
+        isAdmin() &&
+        isValidModeratorWallet(incoming()) &&
+        incoming().key == walletKey &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isHex64(walletKey) &&
+        isValidModeratorWallet(incoming()) &&
+        incoming().key == existing().key &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'balance',
+              'totalApprovedDeposits',
+              'totalApprovedWithdrawals',
+              'totalRejected',
+              'lastLogId',
+              'updatedAt'
+            ]) &&
+            getAfter(/databases/$(database)/documents/moderatorConfig/main).data.walletKey == walletKey &&
+            getAfter(/databases/$(database)/documents/moderatorConfig/main).data.balance == incoming().balance &&
+            getAfter(/databases/$(database)/documents/moderatorConfig/main).data.lastLogId == incoming().lastLogId
+          )
+        );
+
+      allow delete: if isHex64(walletKey) && isAdmin();
+    }
+
+    match /moderatorQueue/{txId} {
+      allow get, list: if isAdmin() || (
+        get(/databases/$(database)/documents/moderatorConfig/main).data.enabled == true &&
+        resource.data.status == 'PENDING' &&
+        resource.data.type in ['DEPOSIT', 'WITHDRAW']
+      );
+
+      allow create: if isValidId(txId) &&
+        isValidModeratorQueueItem(incoming()) &&
+        incoming().id == txId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().status == 'PENDING' &&
+            existsAfter(/databases/$(database)/documents/transactions/$(txId)) &&
+            getAfter(/databases/$(database)/documents/transactions/$(txId)).data.type == incoming().type &&
+            getAfter(/databases/$(database)/documents/transactions/$(txId)).data.amount == incoming().amount &&
+            getAfter(/databases/$(database)/documents/transactions/$(txId)).data.userId == incoming().userId &&
+            getAfter(/databases/$(database)/documents/transactions/$(txId)).data.status == 'PENDING'
+          )
+        );
+
+      allow update: if isValidId(txId) &&
+        isValidModeratorQueueItem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().type == existing().type &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status == 'PENDING' &&
+            incoming().status in ['COMPLETED', 'REJECTED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            get(/databases/$(database)/documents/moderatorConfig/main).data.enabled == true &&
+            getAfter(/databases/$(database)/documents/moderatorLogs/$(getAfter(/databases/$(database)/documents/moderatorConfig/main).data.lastLogId)).data.txId == txId &&
+            getAfter(/databases/$(database)/documents/moderatorLogs/$(getAfter(/databases/$(database)/documents/moderatorConfig/main).data.lastLogId)).data.modKey == get(/databases/$(database)/documents/moderatorConfig/main).data.sessionSecret
+          )
+        );
+
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    match /moderatorLogs/{logId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isValidId(logId) &&
+        logId.size() <= 64 &&
+        isValidModeratorLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().createdAt == request.time &&
+        (
+          (isAdmin() && incoming().actor == 'ADMIN') ||
+          isValidModeratorLogCreate(logId, incoming())
+        );
+
+      allow update, delete: if false;
     }
   }
 }

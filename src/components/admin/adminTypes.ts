@@ -8,6 +8,7 @@ export type AdminSection =
   | 'games'
   | 'tutorials'
   | 'support'
+  | 'moderator'
   | 'settings';
 
 export type TxFilter = 'ALL' | 'PENDING' | 'COMPLETED' | 'REJECTED';

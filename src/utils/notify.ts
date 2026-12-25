@@ -1,9 +1,10 @@
 import { SiteSettings } from '../types';
 
-export type AdminAlertType = 'DEPOSIT' | 'WITHDRAW' | 'REGISTER' | 'SUPPORT';
+export type AdminAlertType = 'DEPOSIT' | 'WITHDRAW' | 'REGISTER' | 'SUPPORT' | 'AFFILIATE';
 
 export interface AdminAlertPayload {
   type: AdminAlertType;
+  eventId?: string;
   username?: string;
   phone?: string;
   amount?: number;
@@ -12,6 +13,7 @@ export interface AdminAlertPayload {
   receiverPhone?: string;
   trxId?: string;
   referralCode?: string;
+  desiredCode?: string;
   message?: string;
 }
 
@@ -23,6 +25,10 @@ export interface NotifyChannelResult {
 
 export interface NotifyStatusResponse {
   telegramConfigured: boolean;
+  telegramSource?: 'env' | 'runtime' | 'none';
+  telegramEnvPresent?: boolean;
+  telegramEnvFormatValid?: boolean;
+  lastTelegramError?: string | null;
   ntfyConfigured: boolean;
 }
 
@@ -132,6 +138,7 @@ function buildClientNtfyAlert(siteName: string, payload: AdminAlertPayload): {
         ...(payload.senderPhone ? [`প্রেরক নম্বর: ${payload.senderPhone}`] : []),
         ...(payload.trxId ? [`TrxID: ${payload.trxId}`] : ['TrxID: দেওয়া হয়নি']),
         `সময়: ${timeText}`,
+        `👉 অ্যাডমিন প্যানেল থেকে যাচাই করে অ্যাপ্রুভ করুন।`,
       ].join('\n'),
     };
   }
@@ -147,6 +154,7 @@ function buildClientNtfyAlert(siteName: string, payload: AdminAlertPayload): {
         ...(payload.method ? [`মাধ্যম: ${payload.method}`] : []),
         ...(payload.receiverPhone ? [`রিসিভার নম্বর: ${payload.receiverPhone}`] : []),
         `সময়: ${timeText}`,
+        `👉 অ্যাডমিন প্যানেল থেকে পেমেন্ট সম্পন্ন করুন।`,
       ].join('\n'),
     };
   }
@@ -162,6 +170,22 @@ function buildClientNtfyAlert(siteName: string, payload: AdminAlertPayload): {
         ...(payload.referralCode ? [`রেফারেল কোড: ${payload.referralCode}`] : []),
         ...(hasAmount && amountNum > 0 ? [`সাইনআপ বোনাস: ${amountText}`] : []),
         `সময়: ${timeText}`,
+      ].join('\n'),
+    };
+  }
+  if (payload.type === 'AFFILIATE') {
+    return {
+      title: `[${siteName}] New Affiliate Application`,
+      priority: 'high',
+      tags: ['handshake', 'sparkles'],
+      body: [
+        `🤝 নতুন এফিলিয়েট/রেফারেল আবেদন (${siteName})`,
+        `নাম: ${username}`,
+        ...(payload.phone ? [`মোবাইল: ${payload.phone}`] : []),
+        ...(payload.desiredCode ? [`পছন্দের কোড: ${payload.desiredCode}`] : []),
+        ...(payload.message ? [`তথ্য: ${payload.message}`] : []),
+        `সময়: ${timeText}`,
+        `👉 অ্যাডমিন প্যানেল থেকে আবেদন যাচাই করুন।`,
       ].join('\n'),
     };
   }
@@ -197,7 +221,9 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
 
     const triggerDirectFallback = () => {
       if (!canFallbackDirect) return;
-      const dedupKey = `${payload.type}:${payload.username || ''}:${payload.amount || ''}:${payload.method || ''}:${payload.trxId || ''}:${payload.phone || payload.senderPhone || payload.receiverPhone || ''}`;
+      const dedupKey = payload.eventId
+        ? `${payload.type}:id:${payload.eventId}`
+        : `${payload.type}:${payload.username || ''}:${payload.amount || ''}:${payload.method || ''}:${payload.trxId || ''}:${payload.phone || payload.senderPhone || payload.receiverPhone || ''}`;
       if (isDuplicateClientAlert(dedupKey)) return;
       const msg = buildClientNtfyAlert(siteName, payload);
       void sendDirectNtfyPush({
@@ -234,12 +260,17 @@ export function sendAdminAlert(siteSettings: SiteSettings, payload: AdminAlertPa
           return;
         }
         const data = (await res.json()) as {
+          ok?: boolean;
           ntfy?: NotifyChannelResult;
           telegram?: NotifyChannelResult;
           deduplicated?: boolean;
         };
         if (data.deduplicated) return;
-        if (ntfyEnabled && data.ntfy && !data.ntfy.ok) {
+        if (
+          !data.ok ||
+          (telegramEnabled && data.telegram && !data.telegram.ok) ||
+          (ntfyEnabled && data.ntfy && !data.ntfy.ok)
+        ) {
           triggerDirectFallback();
         }
       })
@@ -483,6 +514,18 @@ export async function getNotificationStatus(): Promise<NotifyStatusResponse> {
     const data = (await res.json()) as Partial<NotifyStatusResponse>;
     return {
       telegramConfigured: Boolean(data.telegramConfigured),
+      telegramSource:
+        data.telegramSource === 'env' || data.telegramSource === 'runtime' || data.telegramSource === 'none'
+          ? data.telegramSource
+          : undefined,
+      telegramEnvPresent:
+        typeof data.telegramEnvPresent === 'boolean' ? data.telegramEnvPresent : undefined,
+      telegramEnvFormatValid:
+        typeof data.telegramEnvFormatValid === 'boolean' ? data.telegramEnvFormatValid : undefined,
+      lastTelegramError:
+        typeof data.lastTelegramError === 'string' || data.lastTelegramError === null
+          ? data.lastTelegramError
+          : undefined,
       ntfyConfigured: Boolean(data.ntfyConfigured),
     };
   } catch {

@@ -71,18 +71,26 @@ export function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+export function cleanSecretValue(raw?: string): string {
+  return (raw || '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF\u00A0]+/g, '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
 export function getTelegramConfigured(env: NotifyEnv): boolean {
-  return Boolean((env.TELEGRAM_BOT_TOKEN || '').trim() && (env.TELEGRAM_CHAT_ID || '').trim());
+  return Boolean(cleanSecretValue(env.TELEGRAM_BOT_TOKEN) && cleanSecretValue(env.TELEGRAM_CHAT_ID));
 }
 
 export function getNtfyConfigured(env: NotifyEnv): boolean {
-  const rawTopic = (env.NTFY_TOPIC || '').trim();
+  const rawTopic = cleanSecretValue(env.NTFY_TOPIC);
   return Boolean(rawTopic && NTFY_TOPIC_REGEX.test(rawTopic));
 }
 
 export async function sendTelegramAlert(env: NotifyEnv, text: string): Promise<ChannelSendResult> {
-  const token = (env.TELEGRAM_BOT_TOKEN || '').trim();
-  const chatId = (env.TELEGRAM_CHAT_ID || '').trim();
+  const token = cleanSecretValue(env.TELEGRAM_BOT_TOKEN);
+  const chatId = cleanSecretValue(env.TELEGRAM_CHAT_ID);
   if (!token || !chatId) {
     return {
       ok: false,

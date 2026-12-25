@@ -71,6 +71,9 @@ const PromotionsView = lazy(() =>
 const AdminPanel = lazy(() =>
   import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
 );
+const ModeratorPanel = lazy(() =>
+  import('./components/ModeratorPanel').then((m) => ({ default: m.ModeratorPanel }))
+);
 const SupportPage = lazy(() =>
   import('./components/SupportPage').then((m) => ({ default: m.SupportPage }))
 );
@@ -110,6 +113,7 @@ const TAB_PATHS: Partial<Record<ActiveTab, string>> = {
   profile: '/profile',
   register: '/register',
   admin: '/admin',
+  moderator: '/moderator',
   'vip-club': '/vip-club',
 };
 
@@ -125,6 +129,7 @@ const TAB_TITLES: Partial<Record<ActiveTab, string>> = {
   profile: 'আমার প্রোফাইল - 11xbdts',
   register: 'নতুন একাউন্ট খুলুন - 11xbdts',
   admin: 'অ্যাডমিন প্যানেল - 11xbdts',
+  moderator: 'মডারেটর প্যানেল - 11xbdts',
   'vip-club': 'VIP স্পেশাল জোন - 11xbdts',
   game: 'গেম প্লে - 11xbdts',
 };
@@ -207,6 +212,16 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     if (typeof window === 'undefined') return 'home';
+    try {
+      if (window.sessionStorage.getItem('11xbdts_admin_redirect_return_v1') === '1') {
+        if (window.location.pathname !== '/admin') {
+          window.history.replaceState(null, '', '/admin');
+        }
+        return 'admin';
+      }
+    } catch {
+      // ignore storage restrictions
+    }
     const parsed = parseRoute(window.location.pathname);
     if (parsed.tab === 'game' && parsed.gameId) {
       const initialGames = getEffectiveGames(MINI_GAMES, getStoredSiteSettings().gameOverrides);
@@ -317,7 +332,14 @@ export default function App() {
       tgAutoSyncLastCheckRef.current = now;
       try {
         const status = await getNotificationStatus();
-        if (cancelled || status.telegramConfigured) return;
+        if (
+          cancelled ||
+          (status.telegramConfigured &&
+            status.telegramSource === 'env' &&
+            !status.lastTelegramError)
+        ) {
+          return;
+        }
         const sec = await adminLoadSecretsFromFirestore();
         if (cancelled) return;
         const token = (sec.notifyTelegramBotToken || '').trim();
@@ -456,6 +478,7 @@ export default function App() {
         profile: 'My Profile - 11xbdts',
         register: 'Create Account - 11xbdts',
         admin: 'Admin Panel - 11xbdts',
+        moderator: 'Moderator Panel - 11xbdts',
         'vip-club': 'VIP Special Zone - 11xbdts',
         game: 'Game Play - 11xbdts',
       };
@@ -757,7 +780,7 @@ export default function App() {
         status: 'PENDING',
         date: isEn ? `Today, ${nowStr}` : `আজ, ${nowStr}`,
       };
-      const cloudRes = await submitDepositInFirestore(curUser.id, newTx);
+      const cloudRes = await submitDepositInFirestore(curUser.id, newTx, curUser.name);
       if (!cloudRes.ok) {
         return { ok: false, error: cloudRes.error };
       }
@@ -765,6 +788,7 @@ export default function App() {
       setTransactions((prev) => [newTx, ...prev]);
       sendAdminAlert(siteSettings, {
         type: 'DEPOSIT',
+        eventId: newTx.id,
         username: curUser.name,
         amount: newTx.amount,
         method,
@@ -851,7 +875,7 @@ export default function App() {
         status: 'PENDING',
         date: isEn ? `Today, ${nowStr}` : `আজ, ${nowStr}`,
       };
-      const cloudRes = await submitWithdrawalInFirestore(curUser.id, newTx);
+      const cloudRes = await submitWithdrawalInFirestore(curUser.id, newTx, curUser.name);
       if (!cloudRes.ok) {
         if (typeof cloudRes.balance === 'number') {
           setUser((prev) =>
@@ -875,6 +899,7 @@ export default function App() {
       setTransactions((prev) => [newTx, ...prev]);
       sendAdminAlert(siteSettings, {
         type: 'WITHDRAW',
+        eventId: newTx.id,
         username: curUser.name,
         amount: newTx.amount,
         method,
@@ -893,29 +918,31 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0A0E17] bg-[radial-gradient(ellipse_at_top,_rgba(245,158,11,0.08)_0%,_transparent_58%)] text-slate-100 flex flex-col font-['Hind_Siliguri',sans-serif]">
-      {/* 1. Header */}
-      <Header
-        user={user}
-        activeTab={activeTab}
-        siteName={siteSettings.siteName}
-        siteLogoUrl={siteSettings.siteLogoUrl}
-        onNavigate={navigateTo}
-        onOpenAuth={handleOpenAuthModal}
-        onOpenProfile={() => navigateTo('profile')}
-        onGoHome={() => navigateTo('home')}
-        onSecretToggleVip={handleSecretToggleVip}
-        onLogout={() => {
-          setUser(null);
-          saveUser(null);
-          setActiveGame(null);
-          setPendingSaveCreds(null);
-          persistVipState(false);
-          navigateTo('home');
-        }}
-      />
+      {/* 1. Header (Hidden on dedicated Moderator Panel) */}
+      {activeTab !== 'moderator' && (
+        <Header
+          user={user}
+          activeTab={activeTab}
+          siteName={siteSettings.siteName}
+          siteLogoUrl={siteSettings.siteLogoUrl}
+          onNavigate={navigateTo}
+          onOpenAuth={handleOpenAuthModal}
+          onOpenProfile={() => navigateTo('profile')}
+          onGoHome={() => navigateTo('home')}
+          onSecretToggleVip={handleSecretToggleVip}
+          onLogout={() => {
+            setUser(null);
+            saveUser(null);
+            setActiveGame(null);
+            setPendingSaveCreds(null);
+            persistVipState(false);
+            navigateTo('home');
+          }}
+        />
+      )}
 
-      {/* 2. Live Ticker (Hidden while inside a game or live portal) */}
-      {activeTab !== 'game' && activeTab !== 'more-games' && activeTab !== 'vip-club' && (
+      {/* 2. Live Ticker (Hidden while inside a game, live portal, or moderator panel) */}
+      {activeTab !== 'game' && activeTab !== 'more-games' && activeTab !== 'vip-club' && activeTab !== 'moderator' && (
         <LiveTicker
           newsEnabled={siteSettings.newsEnabled}
           announcementText={siteSettings.announcementText}
@@ -925,8 +952,8 @@ export default function App() {
       {/* 3. Main Multi-Page Content */}
       <main
         className={
-          activeTab === 'more-games' || activeTab === 'vip-club'
-            ? 'flex-1 w-full pb-16 lg:pb-0'
+          activeTab === 'more-games' || activeTab === 'vip-club' || activeTab === 'moderator'
+            ? 'flex-1 w-full pb-6'
             : `flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-4 sm:pt-6 space-y-5 ${
                 activeTab === 'home' ? 'pb-4 lg:pb-6' : 'pb-20 lg:pb-8'
               }`
@@ -1222,10 +1249,11 @@ export default function App() {
               }
               sendAdminAlert(siteSettings, {
                 type: 'REGISTER',
+                eventId: newUser.id,
                 username: newUser.name,
                 phone: newUser.phone,
                 referralCode: newUser.referralCode,
-                amount: bonusTx?.amount || 0,
+                amount: bonusTx?.amount || undefined,
               });
               const existingSaved = getSavedLoginCredentials();
               if (
@@ -1246,6 +1274,16 @@ export default function App() {
               } else {
                 navigateTo('home');
               }
+            }}
+            onAffiliateSubmitted={(aff) => {
+              sendAdminAlert(siteSettings, {
+                type: 'AFFILIATE',
+                eventId: aff.eventId,
+                username: aff.applicantName,
+                phone: aff.phone,
+                desiredCode: aff.desiredCode,
+                message: aff.promotionInfo,
+              });
             }}
           />
           </Suspense>
@@ -1347,6 +1385,16 @@ export default function App() {
           />
           </Suspense>
         )}
+        {/* DEDICATED MODERATOR PANEL PAGE (/moderator) */}
+        {activeTab === 'moderator' && (
+          <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
+            <ModeratorPanel
+              siteName={siteSettings.siteName}
+              siteLogoUrl={siteSettings.siteLogoUrl}
+              onBackHome={() => navigateTo('home')}
+            />
+          </Suspense>
+        )}
       </main>
 
       {/* 4. Footer (Home Page Only) */}
@@ -1361,14 +1409,16 @@ export default function App() {
         />
       )}
 
-      {/* 5. Mobile Bottom Navigation */}
-      <BottomNav
-        activeTab={activeTab}
-        setActiveTab={navigateTo}
-        onOpenDeposit={() => navigateTo('deposit')}
-        onOpenWithdraw={() => navigateTo('withdraw')}
-        onOpenSupport={() => navigateTo('support')}
-      />
+      {/* 5. Mobile Bottom Navigation (Hidden on dedicated Moderator Panel) */}
+      {activeTab !== 'moderator' && (
+        <BottomNav
+          activeTab={activeTab}
+          setActiveTab={navigateTo}
+          onOpenDeposit={() => navigateTo('deposit')}
+          onOpenWithdraw={() => navigateTo('withdraw')}
+          onOpenSupport={() => navigateTo('support')}
+        />
+      )}
 
       {/* 6. Save Password Popup */}
       <SavePasswordPopup

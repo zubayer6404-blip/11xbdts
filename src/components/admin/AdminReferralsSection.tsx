@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Share2,
   Plus,
@@ -17,6 +17,9 @@ import {
   Clock,
   Phone,
   MessageCircle,
+  X,
+  Wallet,
+  Calendar,
 } from 'lucide-react';
 import { ReferralCodeItem, AffiliateRequestItem } from '../../types';
 import { CloudUserRecord } from '../../services/firestoreSync';
@@ -69,6 +72,21 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
   const [affDraftBonuses, setAffDraftBonuses] = useState<Record<string, string>>({});
   const [processingAffId, setProcessingAffId] = useState<string | null>(null);
 
+  // Selected referral code users modal state
+  const [selectedCodeItem, setSelectedCodeItem] = useState<ReferralCodeItem | null>(null);
+  const [modalSearch, setModalSearch] = useState('');
+
+  useEffect(() => {
+    if (!selectedCodeItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedCodeItem(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedCodeItem]);
+
   const pendingAffCount = affiliateRequests.filter((r) => r.status === 'PENDING').length;
   const approvedAffCount = affiliateRequests.filter((r) => r.status === 'APPROVED').length;
   const rejectedAffCount = affiliateRequests.filter((r) => r.status === 'REJECTED').length;
@@ -81,13 +99,45 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
   const activeCount = referralCodes.filter((c) => c.active).length;
   const pausedCount = referralCodes.length - activeCount;
 
-  const usageMap = new Map<string, number>();
-  for (const u of users) {
-    const code = (u.referralCode || '').trim().toUpperCase();
-    if (code) {
-      usageMap.set(code, (usageMap.get(code) || 0) + 1);
+  const usageUsersMap = useMemo(() => {
+    const map = new Map<string, CloudUserRecord[]>();
+    for (const u of users) {
+      const code = (u.referralCode || '').trim().toUpperCase();
+      if (!code) continue;
+      const list = map.get(code);
+      if (list) {
+        list.push(u);
+      } else {
+        map.set(code, [u]);
+      }
     }
-  }
+    return map;
+  }, [users]);
+
+  const selectedCodeUsers = useMemo(() => {
+    if (!selectedCodeItem) return [];
+    return usageUsersMap.get(selectedCodeItem.code.trim().toUpperCase()) || [];
+  }, [selectedCodeItem, usageUsersMap]);
+
+  const filteredSelectedUsers = useMemo(() => {
+    const q = modalSearch.trim().toLowerCase();
+    if (!q) return selectedCodeUsers;
+    return selectedCodeUsers.filter(
+      (u) =>
+        (u.username || '').toLowerCase().includes(q) ||
+        (u.phone || '').toLowerCase().includes(q) ||
+        (u.country || '').toLowerCase().includes(q)
+    );
+  }, [selectedCodeUsers, modalSearch]);
+
+  const selectedTotalBalance = useMemo(
+    () =>
+      selectedCodeUsers.reduce(
+        (sum, u) => sum + (Number.isFinite(Number(u.balance)) ? Number(u.balance) : 0),
+        0
+      ),
+    [selectedCodeUsers]
+  );
 
   const shortHost = getShortReferralHost();
 
@@ -558,7 +608,7 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
                 {filteredCodes.map((item) => {
                   const shareUrl = buildShortReferralUrl(item.code);
                   const shareDisplay = buildShortReferralDisplay(item.code);
-                  const usedCount = usageMap.get(item.code.toUpperCase()) || 0;
+                  const usedCount = (usageUsersMap.get(item.code.trim().toUpperCase()) || []).length;
                   const bonusDraft = editBonuses[item.code] ?? String(item.bonusAmount);
                   return (
                     <tr key={item.code} className="hover:bg-white/[0.02]">
@@ -636,10 +686,18 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
                         </div>
                       </td>
                       <td className="py-3 px-2 align-top">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-500/15 border border-violet-400/25 text-violet-200 font-bold tabular-nums">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalSearch('');
+                            setSelectedCodeItem(item);
+                          }}
+                          title="এই কোড ব্যবহার করা ইউজারদের তালিকা দেখুন"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-500/15 hover:bg-violet-500/30 border border-violet-400/30 hover:border-violet-300/60 text-violet-200 hover:text-white font-bold tabular-nums transition-all cursor-pointer active:scale-95"
+                        >
                           <Users className="w-3.5 h-3.5" />
                           <span>{usedCount} জন</span>
-                        </span>
+                        </button>
                       </td>
                       <td className="py-3 px-2 align-top text-[11px] text-slate-400 whitespace-nowrap">
                         {item.createdAtLabel || 'আজ'}
@@ -687,6 +745,176 @@ export const AdminReferralsSection: React.FC<AdminReferralsSectionProps> = ({
           </div>
         )}
       </div>
+
+      {/* Referral Code Users List Modal */}
+      {selectedCodeItem && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`রেফারেল কোড ${selectedCodeItem.code} ব্যবহারকারী তালিকা`}
+          onClick={() => setSelectedCodeItem(null)}
+        >
+          <div
+            className="w-full max-w-2xl bg-[#111622] border border-violet-400/35 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="p-4 sm:p-5 border-b border-white/10 flex items-start justify-between gap-3 bg-[#0D121D]">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 font-mono font-black text-amber-300 text-xs sm:text-sm">
+                    {selectedCodeItem.code}
+                  </span>
+                  <span className="text-sm sm:text-base font-black text-white truncate">
+                    ব্যবহারকারী ইউজার তালিকা
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-300">
+                  <span>
+                    এজেন্ট:{' '}
+                    <span className="font-bold text-white">
+                      {selectedCodeItem.agentName || 'এজেন্ট'}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-violet-500/15 border border-violet-400/25 text-violet-200 font-bold tabular-nums">
+                    <Users className="w-3 h-3" />
+                    মোট {selectedCodeUsers.length} জন
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/12 border border-emerald-400/25 text-emerald-300 font-bold tabular-nums">
+                    <Wallet className="w-3 h-3" />
+                    মোট ব্যালেন্স ৳
+                    {selectedTotalBalance.toLocaleString('en-US', {
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedCodeItem(null)}
+                className="p-2 rounded-xl bg-white/6 hover:bg-white/14 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                aria-label="বন্ধ করুন"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Search Input (when users exist) */}
+            {selectedCodeUsers.length > 0 && (
+              <div className="px-4 py-3 border-b border-white/8 bg-[#111622]">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={modalSearch}
+                    onChange={(e) => setModalSearch(e.target.value)}
+                    placeholder="ইউজারনেম বা মোবাইল নম্বর দিয়ে খুঁজুন..."
+                    className="w-full h-9 rounded-xl bg-[#0A0E17] border border-white/12 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-violet-400"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* User List Body */}
+            <div className="p-3 sm:p-4 overflow-y-auto space-y-2.5 flex-1">
+              {selectedCodeUsers.length === 0 ? (
+                <div className="rounded-xl bg-[#0A0E17] border border-white/8 py-10 px-4 text-center space-y-2">
+                  <Users className="w-9 h-9 text-slate-600 mx-auto" />
+                  <div className="text-sm font-black text-slate-200">
+                    এখনো কেউ এই রেফারেল কোড ব্যবহার করেনি
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    এই কোড দিয়ে নতুন ইউজার রেজিস্ট্রেশন করলে তাদের নাম, নম্বর ও ব্যালেন্স এখানে দেখা যাবে।
+                  </div>
+                </div>
+              ) : filteredSelectedUsers.length === 0 ? (
+                <div className="rounded-xl bg-[#0A0E17] border border-white/8 py-8 text-center text-xs text-slate-400">
+                  "{modalSearch}" অনুযায়ী কোনো ইউজার পাওয়া যায়নি।
+                </div>
+              ) : (
+                filteredSelectedUsers.map((u, idx) => (
+                  <div
+                    key={u.uid}
+                    className="rounded-xl bg-[#0A0E17] border border-white/10 hover:border-violet-400/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="w-6 h-6 rounded-lg bg-violet-500/15 border border-violet-400/25 text-violet-300 text-[11px] font-black tabular-nums flex items-center justify-center shrink-0 mt-0.5">
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-black text-white truncate">
+                            {u.username || 'Player'}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/25 text-amber-300 text-[10px] font-black">
+                            VIP {u.vipLevel || 1}
+                          </span>
+                          {u.suspended && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/30 text-rose-300 text-[10px] font-black">
+                              সাসপেন্ড
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                          {u.phone && (
+                            <span className="inline-flex items-center gap-1 font-mono text-slate-300">
+                              <Phone className="w-3 h-3 text-emerald-400" />
+                              <span>{u.phone}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyText(`modal_ph_${u.uid}`, u.phone)}
+                                className="p-0.5 rounded bg-white/8 hover:bg-white/15 text-slate-300 cursor-pointer"
+                                title="নম্বর কপি করুন"
+                              >
+                                {copiedKey === `modal_ph_${u.uid}` ? (
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            </span>
+                          )}
+                          {u.joinedAt && (
+                            <span className="inline-flex items-center gap-1">
+                              <Calendar className="w-3 h-3 text-slate-500" />
+                              <span>{u.joinedAt}</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="sm:text-right pl-8 sm:pl-0 shrink-0">
+                      <div className="text-[10px] font-bold text-slate-500 leading-none">
+                        ব্যালেন্স
+                      </div>
+                      <div className="text-sm font-black tabular-nums text-emerald-300 mt-0.5">
+                        ৳
+                        {Number(u.balance || 0).toLocaleString('en-US', {
+                          maximumFractionDigits: 2,
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-4 py-3 border-t border-white/10 bg-[#0D121D] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSelectedCodeItem(null)}
+                className="px-4 py-2 rounded-xl bg-white/8 hover:bg-white/15 text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                বন্ধ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -15,6 +15,7 @@ import {
   FileSpreadsheet,
   Gamepad2,
   Video,
+  UserCog,
   ExternalLink,
 } from 'lucide-react';
 import {
@@ -71,6 +72,7 @@ import {
   adminDeleteSupportTicket,
   hasSiteSettingsInFirestore,
   adminSaveSiteSettingsToFirestore,
+  adminSaveMoreGamesUrlToFirestore,
   fetchPlayerProfileFromFirestore,
 } from '../services/firestoreSync';
 import {
@@ -123,6 +125,8 @@ import {
   AdminSupportSection,
 } from './admin/AdminTutorialsSupportSection';
 import { AdminSettingsSection } from './admin/AdminSettingsSection';
+import { AdminModeratorSection } from './admin/AdminModeratorSection';
+import { adminSyncModeratorQueueStatus } from '../services/moderatorSync';
 import { AdminAuthGate } from './admin/AdminAuthGate';
 import { StoredAdminPanelCredentials } from '../utils/adminCredentials';
 import { SavePasswordPopup } from './SavePasswordPopup';
@@ -219,8 +223,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [loadingAuth, setLoadingAuth] = useState(false);
   const [unauthorizedHost, setUnauthorizedHost] = useState<string>('');
   const [popupIssue, setPopupIssue] = useState<boolean>(false);
+  const [storageIssue, setStorageIssue] = useState<boolean>(false);
   const [pendingLogin, setPendingLogin] = useState<{ username: string; password: string } | null>(
-    null
+    () => {
+      try {
+        const raw = window.sessionStorage.getItem('11xbdts_admin_pending_login_v1');
+        if (!raw) return null;
+        window.sessionStorage.removeItem('11xbdts_admin_pending_login_v1');
+        const parsed = JSON.parse(raw) as {
+          username?: unknown;
+          password?: unknown;
+          ts?: unknown;
+        };
+        const ts = typeof parsed.ts === 'number' ? parsed.ts : 0;
+        if (Date.now() - ts > 5 * 60_000) return null;
+        if (
+          typeof parsed.username === 'string' &&
+          parsed.username.trim() &&
+          typeof parsed.password === 'string' &&
+          parsed.password
+        ) {
+          return { username: parsed.username, password: parsed.password };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    }
   );
   const [syncingLogins, setSyncingLogins] = useState(false);
   const autoCloudSyncedRef = useRef(false);
@@ -242,9 +271,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const seenTxIdsRef = useRef<Set<string>>(new Set());
   const seenUserUidsRef = useRef<Set<string>>(new Set());
   const seenTicketIdsRef = useRef<Set<string>>(new Set());
+  const seenAffiliateIdsRef = useRef<Set<string>>(new Set());
   const txSeededRef = useRef(false);
   const usersSeededRef = useRef(false);
   const ticketsSeededRef = useRef(false);
+  const affiliatesSeededRef = useRef(false);
+  const secretsLoadedRef = useRef(false);
+  const pendingAdminAlertsRef = useRef<
+    Array<{
+      event: {
+        type: 'DEPOSIT' | 'WITHDRAW' | 'REGISTER' | 'SUPPORT' | 'AFFILIATE';
+        eventId: string;
+        username?: string;
+        phone?: string;
+        amount?: number;
+        method?: string;
+        senderPhone?: string;
+        receiverPhone?: string;
+        trxId?: string;
+        referralCode?: string;
+        desiredCode?: string;
+        message?: string;
+      };
+      title: string;
+      body: string;
+      priority: 'default' | 'high' | 'urgent';
+      tags: string[];
+    }>
+  >([]);
 
   useEffect(() => {
     draftSecretsRef.current = draftSecrets;
@@ -314,6 +368,71 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (!authReady || !isAdminVerified || !isPanelUnlocked) {
       return;
     }
+    const dispatchAdminAlert = (item: {
+      event: {
+        type: 'DEPOSIT' | 'WITHDRAW' | 'REGISTER' | 'SUPPORT' | 'AFFILIATE';
+        eventId: string;
+        username?: string;
+        phone?: string;
+        amount?: number;
+        method?: string;
+        senderPhone?: string;
+        receiverPhone?: string;
+        trxId?: string;
+        referralCode?: string;
+        desiredCode?: string;
+        message?: string;
+      };
+      title: string;
+      body: string;
+      priority: 'default' | 'high' | 'urgent';
+      tags: string[];
+    }) => {
+      if (!secretsLoadedRef.current) {
+        if (pendingAdminAlertsRef.current.length < 50) {
+          pendingAdminAlertsRef.current.push(item);
+        }
+        return;
+      }
+      const sec = draftSecretsRef.current;
+      const st = siteSettingsRef.current;
+      if (item.event.type === 'DEPOSIT' && st.notifyOnDeposit === false) return;
+      if (item.event.type === 'WITHDRAW' && st.notifyOnWithdraw === false) return;
+      if (item.event.type === 'REGISTER' && st.notifyOnRegister === false) return;
+      if (item.event.type === 'SUPPORT' && st.notifyOnSupport === false) return;
+
+      const topic = (sec.notifyNtfyTopic || '').trim();
+      const canPushNtfy =
+        st.notifyNtfyEnabled !== false &&
+        isValidNtfyTopic(topic) &&
+        !isValidNtfyTopic(st.notifyNtfyTopic);
+      const tgToken = (sec.notifyTelegramBotToken || '').trim();
+      const tgChatId = (sec.notifyTelegramChatId || '').trim();
+      const canPushTg =
+        st.notifyTelegramEnabled !== false && Boolean(tgToken && tgChatId);
+
+      if (canPushNtfy) {
+        void sendDirectNtfyPush({
+          topic,
+          server: sec.notifyNtfyServer,
+          accessToken: sec.notifyNtfyAccessToken,
+          title: item.title,
+          body: item.body,
+          priority: item.priority,
+          tags: item.tags,
+        });
+      }
+      if (canPushTg) {
+        void sendTelegramViaServerOrDirect({
+          siteName: st.siteName || '11xbdts',
+          event: item.event,
+          fallbackText: item.body,
+          token: tgToken,
+          chatId: tgChatId,
+        });
+      }
+    };
+
     const unsubData = subscribeAdminCloudData(
       (users) => {
         const nextUserMap = new Map<string, CloudUserRecord>();
@@ -325,49 +444,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           users.forEach((u) => seenUserUidsRef.current.add(u.uid));
           usersSeededRef.current = true;
         } else {
-          const sec = draftSecretsRef.current;
           const st = siteSettingsRef.current;
-          const topic = (sec.notifyNtfyTopic || '').trim();
-          const canPushRegister =
-            st.notifyNtfyEnabled !== false &&
-            st.notifyOnRegister !== false &&
-            isValidNtfyTopic(topic) &&
-            !isValidNtfyTopic(st.notifyNtfyTopic);
-          const tgToken = (sec.notifyTelegramBotToken || '').trim();
-          const tgChatId = (sec.notifyTelegramChatId || '').trim();
-          const canPushTgRegister =
-            st.notifyTelegramEnabled !== false &&
-            st.notifyOnRegister !== false &&
-            Boolean(tgToken && tgChatId);
           users.forEach((u) => {
             if (seenUserUidsRef.current.has(u.uid)) return;
             seenUserUidsRef.current.add(u.uid);
             const msgBody = `🆕 নতুন ইউজার রেজিস্ট্রেশন (${st.siteName || '11xbdts'})\nইউজারনেম: ${u.username}\nমোবাইল: ${u.phone || 'নেই'}`;
-            if (canPushRegister) {
-              void sendDirectNtfyPush({
-                topic,
-                server: sec.notifyNtfyServer,
-                accessToken: sec.notifyNtfyAccessToken,
-                title: `[${st.siteName || '11xbdts'}] New User Registered`,
-                body: msgBody,
-                priority: 'default',
-                tags: ['tada', 'bust_in_silhouette'],
-              });
-            }
-            if (canPushTgRegister) {
-              void sendTelegramViaServerOrDirect({
-                siteName: st.siteName || '11xbdts',
-                event: {
-                  type: 'REGISTER',
-                  username: u.username,
-                  phone: u.phone || undefined,
-                  referralCode: u.referralCode || undefined,
-                },
-                fallbackText: msgBody,
-                token: tgToken,
-                chatId: tgChatId,
-              });
-            }
+            dispatchAdminAlert({
+              event: {
+                type: 'REGISTER',
+                eventId: u.uid,
+                username: u.username,
+                phone: u.phone || undefined,
+                referralCode: u.referralCode || undefined,
+              },
+              title: `[${st.siteName || '11xbdts'}] New User Registered`,
+              body: msgBody,
+              priority: 'default',
+              tags: ['tada', 'bust_in_silhouette'],
+            });
           });
         }
         const candidates = users.filter(
@@ -391,80 +485,46 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           txs.forEach((t) => seenTxIdsRef.current.add(t.id));
           txSeededRef.current = true;
         } else {
-          const sec = draftSecretsRef.current;
           const st = siteSettingsRef.current;
-          const topic = (sec.notifyNtfyTopic || '').trim();
-          const canPush =
-            st.notifyNtfyEnabled !== false &&
-            isValidNtfyTopic(topic) &&
-            !isValidNtfyTopic(st.notifyNtfyTopic);
-          const tgToken = (sec.notifyTelegramBotToken || '').trim();
-          const tgChatId = (sec.notifyTelegramChatId || '').trim();
-          const canPushTg =
-            st.notifyTelegramEnabled !== false && Boolean(tgToken && tgChatId);
           txs.forEach((t) => {
             if (seenTxIdsRef.current.has(t.id)) return;
             seenTxIdsRef.current.add(t.id);
             if (t.status !== 'PENDING') return;
             const resolvedName =
               usersByIdRef.current.get(t.userId)?.username || t.userId || 'অজানা';
-            if (t.type === 'DEPOSIT' && st.notifyOnDeposit !== false) {
-              const depBody = `💰 নতুন ডিপোজিট রিকোয়েস্ট (${st.siteName || '11xbdts'})\nইউজার: ${resolvedName}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nপ্রেরক নম্বর: ${t.senderPhone || '-'}\nTrxID: ${t.trxId || 'নেই'}`;
-              if (canPush) {
-                void sendDirectNtfyPush({
-                  topic,
-                  server: sec.notifyNtfyServer,
-                  accessToken: sec.notifyNtfyAccessToken,
-                  title: `[${st.siteName || '11xbdts'}] New Deposit BDT ${Math.round(t.amount)}`,
-                  body: depBody,
-                  priority: 'high',
-                  tags: ['moneybag', 'arrow_down'],
-                });
-              }
-              if (canPushTg) {
-                void sendTelegramViaServerOrDirect({
-                  siteName: st.siteName || '11xbdts',
-                  event: {
-                    type: 'DEPOSIT',
-                    username: resolvedName,
-                    amount: t.amount,
-                    method: t.method || undefined,
-                    senderPhone: t.senderPhone || undefined,
-                    trxId: t.trxId || undefined,
-                  },
-                  fallbackText: depBody,
-                  token: tgToken,
-                  chatId: tgChatId,
-                });
-              }
-            } else if (t.type === 'WITHDRAW' && st.notifyOnWithdraw !== false) {
-              const wdBody = `💸 নতুন উইথড্র আবেদন (${st.siteName || '11xbdts'})\nইউজার: ${resolvedName}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nরিসিভার নম্বর: ${t.receiverPhone || '-'}`;
-              if (canPush) {
-                void sendDirectNtfyPush({
-                  topic,
-                  server: sec.notifyNtfyServer,
-                  accessToken: sec.notifyNtfyAccessToken,
-                  title: `[${st.siteName || '11xbdts'}] New Withdraw BDT ${Math.round(t.amount)}`,
-                  body: wdBody,
-                  priority: 'urgent',
-                  tags: ['warning', 'money_with_wings'],
-                });
-              }
-              if (canPushTg) {
-                void sendTelegramViaServerOrDirect({
-                  siteName: st.siteName || '11xbdts',
-                  event: {
-                    type: 'WITHDRAW',
-                    username: resolvedName,
-                    amount: t.amount,
-                    method: t.method || undefined,
-                    receiverPhone: t.receiverPhone || undefined,
-                  },
-                  fallbackText: wdBody,
-                  token: tgToken,
-                  chatId: tgChatId,
-                });
-              }
+            if (t.type === 'DEPOSIT') {
+              const depBody = `💰 নতুন ডিপোজিট রিকোয়েস্ট (${st.siteName || '11xbdts'})\nইউজার: ${resolvedName}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nপ্রেরক নম্বর: ${t.senderPhone || '-'}\nTrxID: ${t.trxId || 'নেই'}\n👉 অ্যাডমিন প্যানেল থেকে যাচাই করে অ্যাপ্রুভ করুন।`;
+              dispatchAdminAlert({
+                event: {
+                  type: 'DEPOSIT',
+                  eventId: t.id,
+                  username: resolvedName,
+                  amount: t.amount,
+                  method: t.method || undefined,
+                  senderPhone: t.senderPhone || undefined,
+                  trxId: t.trxId || undefined,
+                },
+                title: `[${st.siteName || '11xbdts'}] New Deposit BDT ${Math.round(t.amount)}`,
+                body: depBody,
+                priority: 'high',
+                tags: ['moneybag', 'arrow_down'],
+              });
+            } else if (t.type === 'WITHDRAW') {
+              const wdBody = `💸 নতুন উইথড্র আবেদন (${st.siteName || '11xbdts'})\nইউজার: ${resolvedName}\nপরিমাণ: ৳${Math.round(t.amount)}\nমাধ্যম: ${t.method || '-'}\nরিসিভার নম্বর: ${t.receiverPhone || '-'}\n👉 অ্যাডমিন প্যানেল থেকে পেমেন্ট সম্পন্ন করুন।`;
+              dispatchAdminAlert({
+                event: {
+                  type: 'WITHDRAW',
+                  eventId: t.id,
+                  username: resolvedName,
+                  amount: t.amount,
+                  method: t.method || undefined,
+                  receiverPhone: t.receiverPhone || undefined,
+                },
+                title: `[${st.siteName || '11xbdts'}] New Withdraw BDT ${Math.round(t.amount)}`,
+                body: wdBody,
+                priority: 'urgent',
+                tags: ['warning', 'money_with_wings'],
+              });
             }
           });
         }
@@ -479,49 +539,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           tickets.forEach((tk) => seenTicketIdsRef.current.add(tk.id));
           ticketsSeededRef.current = true;
         } else {
-          const sec = draftSecretsRef.current;
           const st = siteSettingsRef.current;
-          const topic = (sec.notifyNtfyTopic || '').trim();
-          const canPushSupport =
-            st.notifyNtfyEnabled !== false &&
-            st.notifyOnSupport !== false &&
-            isValidNtfyTopic(topic) &&
-            !isValidNtfyTopic(st.notifyNtfyTopic);
-          const tgToken = (sec.notifyTelegramBotToken || '').trim();
-          const tgChatId = (sec.notifyTelegramChatId || '').trim();
-          const canPushTgSupport =
-            st.notifyTelegramEnabled !== false &&
-            st.notifyOnSupport !== false &&
-            Boolean(tgToken && tgChatId);
           tickets.forEach((tk) => {
             if (seenTicketIdsRef.current.has(tk.id)) return;
             seenTicketIdsRef.current.add(tk.id);
             const supBody = `💬 নতুন সাপোর্ট মেসেজ (${st.siteName || '11xbdts'})\nইউজার: ${tk.username || 'অজানা'}\nবার্তা: ${tk.message}`;
-            if (canPushSupport) {
-              void sendDirectNtfyPush({
-                topic,
-                server: sec.notifyNtfyServer,
-                accessToken: sec.notifyNtfyAccessToken,
-                title: `[${st.siteName || '11xbdts'}] New Support Message`,
-                body: supBody,
-                priority: 'high',
-                tags: ['speech_balloon'],
-              });
-            }
-            if (canPushTgSupport) {
-              void sendTelegramViaServerOrDirect({
-                siteName: st.siteName || '11xbdts',
-                event: {
-                  type: 'SUPPORT',
-                  username: tk.username || 'অজানা',
-                  phone: tk.phone || undefined,
-                  message: tk.message,
-                },
-                fallbackText: supBody,
-                token: tgToken,
-                chatId: tgChatId,
-              });
-            }
+            dispatchAdminAlert({
+              event: {
+                type: 'SUPPORT',
+                eventId: tk.id,
+                username: tk.username || 'অজানা',
+                phone: tk.phone || undefined,
+                message: tk.message,
+              },
+              title: `[${st.siteName || '11xbdts'}] New Support Message`,
+              body: supBody,
+              priority: 'high',
+              tags: ['speech_balloon'],
+            });
           });
         }
       },
@@ -538,59 +573,97 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       (reqs) => {
         setAffiliateRequests(reqs);
         saveCachedAdminAffiliateRequests(reqs);
+        if (!affiliatesSeededRef.current) {
+          reqs.forEach((r) => seenAffiliateIdsRef.current.add(r.id));
+          affiliatesSeededRef.current = true;
+        } else {
+          const st = siteSettingsRef.current;
+          reqs.forEach((r) => {
+            if (seenAffiliateIdsRef.current.has(r.id)) return;
+            seenAffiliateIdsRef.current.add(r.id);
+            if (r.status !== 'PENDING') return;
+            const affBody = `🤝 নতুন এফিলিয়েট/রেফারেল আবেদন (${st.siteName || '11xbdts'})\nনাম: ${r.applicantName}\nমোবাইল: ${r.phone}\nপছন্দের কোড: ${r.desiredCode}\nতথ্য: ${r.promotionInfo}`;
+            dispatchAdminAlert({
+              event: {
+                type: 'AFFILIATE',
+                eventId: r.id,
+                username: r.applicantName,
+                phone: r.phone,
+                desiredCode: r.desiredCode,
+                message: r.contactChannel
+                  ? `${r.promotionInfo} (${r.contactChannel})`
+                  : r.promotionInfo,
+              },
+              title: `[${st.siteName || '11xbdts'}] New Affiliate Application`,
+              body: affBody,
+              priority: 'high',
+              tags: ['handshake', 'sparkles'],
+            });
+          });
+        }
       },
       (err) => setStatusMsg(err.message)
     );
 
-    adminLoadSecretsFromFirestore().then((sec) => {
-      const savedTopic = (sec.notifyNtfyTopic || '').trim();
-      const savedServer = (sec.notifyNtfyServer || 'https://ntfy.sh').trim() || 'https://ntfy.sh';
-      setDraftSecrets((prev) => {
-        const next: AdminSecretSettings = {
-          ...sec,
-          notifyNtfyTopic:
-            savedTopic || prev.notifyNtfyTopic?.trim() || getOrCreateStarterNtfyTopic(),
-        };
-        draftSecretsRef.current = next;
-        return next;
-      });
-      if (
-        isValidNtfyTopic(savedTopic) &&
-        ((siteSettingsRef.current.notifyNtfyTopic || '').trim() !== savedTopic ||
-          (siteSettingsRef.current.notifyNtfyServer || 'https://ntfy.sh').trim() !== savedServer)
-      ) {
-        const syncedSettings: SiteSettings = {
-          ...siteSettingsRef.current,
-          notifyNtfyTopic: savedTopic,
-          notifyNtfyServer: savedServer,
-        };
-        adminSaveSiteSettingsToFirestore(syncedSettings)
-          .then(() => {
-            saveSiteSettings(syncedSettings);
-            onUpdateSiteSettings(syncedSettings);
-          })
-          .catch(() => {
-            // Will retry on explicit save
-          });
-      }
-      const savedTgToken = (sec.notifyTelegramBotToken || '').trim();
-      const savedTgChatId = (sec.notifyTelegramChatId || '').trim();
-      if (savedTgToken && savedTgChatId && firebaseUser) {
-        firebaseUser
-          .getIdToken()
-          .then((idToken) =>
-            syncTelegramConfigToServer({
-              idToken,
-              token: savedTgToken,
-              chatId: savedTgChatId,
-              enabled: siteSettingsRef.current.notifyTelegramEnabled !== false,
+    adminLoadSecretsFromFirestore()
+      .then((sec) => {
+        const savedTopic = (sec.notifyNtfyTopic || '').trim();
+        const savedServer = (sec.notifyNtfyServer || 'https://ntfy.sh').trim() || 'https://ntfy.sh';
+        setDraftSecrets((prev) => {
+          const next: AdminSecretSettings = {
+            ...sec,
+            notifyNtfyTopic:
+              savedTopic || prev.notifyNtfyTopic?.trim() || getOrCreateStarterNtfyTopic(),
+          };
+          draftSecretsRef.current = next;
+          return next;
+        });
+        secretsLoadedRef.current = true;
+        if (pendingAdminAlertsRef.current.length > 0) {
+          const queued = pendingAdminAlertsRef.current.splice(0);
+          queued.forEach((item) => dispatchAdminAlert(item));
+        }
+        if (
+          isValidNtfyTopic(savedTopic) &&
+          ((siteSettingsRef.current.notifyNtfyTopic || '').trim() !== savedTopic ||
+            (siteSettingsRef.current.notifyNtfyServer || 'https://ntfy.sh').trim() !== savedServer)
+        ) {
+          const syncedSettings: SiteSettings = {
+            ...siteSettingsRef.current,
+            notifyNtfyTopic: savedTopic,
+            notifyNtfyServer: savedServer,
+          };
+          adminSaveSiteSettingsToFirestore(syncedSettings)
+            .then(() => {
+              saveSiteSettings(syncedSettings);
+              onUpdateSiteSettings(syncedSettings);
             })
-          )
-          .catch(() => {
-            // Direct fallback remains active automatically
-          });
-      }
-    });
+            .catch(() => {
+              // Will retry on explicit save
+            });
+        }
+        const savedTgToken = (sec.notifyTelegramBotToken || '').trim();
+        const savedTgChatId = (sec.notifyTelegramChatId || '').trim();
+        if (savedTgToken && savedTgChatId && firebaseUser) {
+          firebaseUser
+            .getIdToken()
+            .then((idToken) =>
+              syncTelegramConfigToServer({
+                idToken,
+                token: savedTgToken,
+                chatId: savedTgChatId,
+                enabled: siteSettingsRef.current.notifyTelegramEnabled !== false,
+              })
+            )
+            .catch(() => {
+              // Direct fallback remains active automatically
+            });
+        }
+      })
+      .catch(() => {
+        secretsLoadedRef.current = true;
+        pendingAdminAlertsRef.current = [];
+      });
 
     if (!autoCloudSyncedRef.current) {
       autoCloudSyncedRef.current = true;
@@ -628,43 +701,151 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     };
   }, [authReady, isAdminVerified, isPanelUnlocked]);
 
+  const isRedirectPreferredBrowser = (): boolean => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /UCBrowser|UCWEB|UBrowser|Opera Mini|MiuiBrowser|FBAN|FBAV|Instagram|Line\/|MicroMessenger|\bwv\b/i.test(
+      ua
+    );
+  };
+
+  const clearRedirectSessionFlags = () => {
+    try {
+      window.sessionStorage.removeItem('11xbdts_admin_redirect_return_v1');
+    } catch {
+      // ignore
+    }
+  };
+
+  const saveRedirectSessionFlags = (pending?: { username: string; password: string }) => {
+    try {
+      window.sessionStorage.setItem('11xbdts_admin_redirect_return_v1', '1');
+      if (pending?.username && pending?.password) {
+        window.sessionStorage.setItem(
+          '11xbdts_admin_pending_login_v1',
+          JSON.stringify({
+            username: pending.username.trim(),
+            password: pending.password,
+            ts: Date.now(),
+          })
+        );
+      }
+    } catch {
+      // ignore storage errors on restricted browsers
+    }
+  };
+
+  const formatAuthError = (
+    code: string,
+    message: string
+  ): { text: string; isUnauthorized?: boolean; isPopup?: boolean; isStorage?: boolean } => {
+    if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      return {
+        text: `এই ডোমেইনটি (${host}) এখনো Firebase-এ অনুমোদিত নয়। নিচের বাটন থেকে ডোমেইনটি কপি করে Firebase Authorized Domains-এ যুক্ত করুন।`,
+        isUnauthorized: true,
+      };
+    }
+    if (code === 'auth/popup-blocked') {
+      return {
+        text: 'এই ব্রাউজারে পপআপ ব্লক করা হয়েছে। নিচের "একই ট্যাবে গুগল দিয়ে সাইন-ইন করুন" বাটনে চাপুন।',
+        isPopup: true,
+      };
+    }
+    if (
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      return {
+        text: 'এই ব্রাউজারে পপআপ দিয়ে সাইন-ইন সম্পন্ন হয়নি। নিচের "একই ট্যাবে গুগল দিয়ে সাইন-ইন করুন" বাটনে চাপুন অথবা Chrome ব্রাউজারে লিংকটি খুলুন।',
+        isPopup: true,
+      };
+    }
+    if (code === 'auth/missing-initial-state' || code === 'auth/web-storage-unsupported') {
+      return {
+        text: 'UC/মোবাইল ব্রাউজারের কুকি বা থার্ড-পার্টি স্টোরেজ ব্লক থাকায় রিডাইরেক্ট যাচাই সম্পন্ন হয়নি। ব্রাউজারে থার্ড-পার্টি কুকি/স্টোরেজ চালু করুন, পপআপ দিয়ে চেষ্টা করুন, অথবা নিচের লিংক কপি করে Chrome-এ খুলুন।',
+        isPopup: true,
+        isStorage: true,
+      };
+    }
+    if (code === 'auth/network-request-failed') {
+      return {
+        text: 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ যাচাই করে আবার চেষ্টা করুন।',
+      };
+    }
+    return { text: message || 'সাইন-ইন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।' };
+  };
+
   useEffect(() => {
     let active = true;
     getRedirectResult(auth)
       .then((res) => {
+        clearRedirectSessionFlags();
         if (active && res?.user) {
           setPopupIssue(false);
+          setStorageIssue(false);
           setStatusMsg('');
           playSuccessSound();
         }
       })
       .catch((err: unknown) => {
+        clearRedirectSessionFlags();
         if (!active) return;
         const code =
           err && typeof err === 'object' && 'code' in err
             ? String((err as { code?: unknown }).code || '')
             : '';
         const message = err instanceof Error ? err.message : '';
-        if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
-          const host = typeof window !== 'undefined' ? window.location.hostname : '';
-          setUnauthorizedHost(host);
-          setStatusMsg(
-            `এই ডোমেইনটি (${host}) এখনো Firebase-এ অনুমোদিত নয়। নিচের বাটন থেকে ডোমেইনটি কপি করে Firebase Authorized Domains-এ যুক্ত করুন।`
-          );
-        } else if (code) {
-          setStatusMsg(message || 'সাইন ইন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।');
+        const formatted = formatAuthError(code, message);
+        if (formatted.isUnauthorized) {
+          setUnauthorizedHost(typeof window !== 'undefined' ? window.location.hostname : '');
         }
+        if (formatted.isPopup) setPopupIssue(true);
+        if (formatted.isStorage) setStorageIssue(true);
+        if (code) setStatusMsg(formatted.text);
       });
     return () => {
       active = false;
     };
   }, []);
 
-  const handleGoogleLogin = async (pending?: { username: string; password: string }) => {
+  const handleGoogleRedirectLogin = async (pending?: { username: string; password: string }) => {
+    setLoadingAuth(true);
+    setStatusMsg('');
+    setUnauthorizedHost('');
+    setStorageIssue(false);
+    if (pending) {
+      setPendingLogin(pending);
+    }
+    saveRedirectSessionFlags(pending ?? pendingLogin ?? undefined);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err: unknown) {
+      clearRedirectSessionFlags();
+      setLoadingAuth(false);
+      playErrorSound();
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const message = err instanceof Error ? err.message : '';
+      const formatted = formatAuthError(code, message);
+      if (formatted.isUnauthorized) {
+        setUnauthorizedHost(typeof window !== 'undefined' ? window.location.hostname : '');
+      }
+      if (formatted.isPopup) setPopupIssue(true);
+      if (formatted.isStorage) setStorageIssue(true);
+      setStatusMsg(formatted.text);
+    }
+  };
+
+  const handleGooglePopupLogin = async (pending?: { username: string; password: string }) => {
     setLoadingAuth(true);
     setStatusMsg('');
     setUnauthorizedHost('');
     setPopupIssue(false);
+    setStorageIssue(false);
     if (pending) {
       setPendingLogin(pending);
     }
@@ -672,65 +853,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       await signInWithPopup(auth, googleProvider);
       playSuccessSound();
     } catch (err: unknown) {
-      if (pending) {
-        setPendingLogin(null);
-      }
       playErrorSound();
       const code =
         err && typeof err === 'object' && 'code' in err
           ? String((err as { code?: unknown }).code || '')
           : '';
       const message = err instanceof Error ? err.message : '';
-      if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
-        const host = typeof window !== 'undefined' ? window.location.hostname : '';
-        setUnauthorizedHost(host);
-        setStatusMsg(
-          `এই ডোমেইনটি (${host}) এখনো Firebase-এ অনুমোদিত নয়। নিচের বাটন থেকে ডোমেইনটি কপি করে Firebase Authorized Domains-এ যুক্ত করুন।`
-        );
-      } else if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request' ||
-        code === 'auth/operation-not-supported-in-this-environment'
-      ) {
-        setPopupIssue(true);
-        setStatusMsg(
-          code === 'auth/popup-blocked'
-            ? 'ব্রাউজারে পপআপ ব্লক করা হয়েছে। নিচের "পপআপ ছাড়া একই ট্যাবে সাইন-ইন করুন" বাটনে চাপুন।'
-            : 'এই ব্রাউজারে সাইন-ইন পপআপ বন্ধ হয়ে গেছে। নিচের "পপআপ ছাড়া একই ট্যাবে সাইন-ইন করুন" বাটনে চাপুন (অথবা Chrome/Safari-তে খুলুন)।'
-        );
-      } else {
-        setStatusMsg(message || 'সাইন ইন ব্যর্থ হয়েছে।');
+      const formatted = formatAuthError(code, message);
+      if (formatted.isUnauthorized) {
+        setUnauthorizedHost(typeof window !== 'undefined' ? window.location.hostname : '');
       }
+      if (formatted.isPopup) {
+        setPopupIssue(true);
+      } else if (pending) {
+        setPendingLogin(null);
+      }
+      if (formatted.isStorage) setStorageIssue(true);
+      setStatusMsg(formatted.text);
     } finally {
       setLoadingAuth(false);
     }
   };
 
-  const handleGoogleRedirectLogin = async () => {
-    setLoadingAuth(true);
-    setStatusMsg('');
-    setUnauthorizedHost('');
-    try {
-      await signInWithRedirect(auth, googleProvider);
-    } catch (err: unknown) {
-      setLoadingAuth(false);
-      playErrorSound();
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code?: unknown }).code || '')
-          : '';
-      const message = err instanceof Error ? err.message : '';
-      if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
-        const host = typeof window !== 'undefined' ? window.location.hostname : '';
-        setUnauthorizedHost(host);
-        setStatusMsg(
-          `এই ডোমেইনটি (${host}) এখনো Firebase-এ অনুমোদিত নয়। নিচের বাটন থেকে ডোমেইনটি কপি করে Firebase Authorized Domains-এ যুক্ত করুন।`
-        );
-      } else {
-        setStatusMsg(message || 'রিডাইরেক্ট সাইন-ইন শুরু করা যায়নি।');
-      }
+  const handleGoogleLogin = async (pending?: { username: string; password: string }) => {
+    if (isRedirectPreferredBrowser()) {
+      await handleGoogleRedirectLogin(pending);
+      return;
     }
+    await handleGooglePopupLogin(pending);
   };
 
   const handleSyncLocal = async () => {
@@ -1225,6 +1375,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         onUpdateTransactionStatus(tx.id, 'COMPLETED', tx.amount, newTitle);
       }
       playSuccessSound();
+      void adminSyncModeratorQueueStatus(tx.id, 'COMPLETED');
       setStatusMsg(`লেনদেন ${tx.id} অনুমোদন করা হয়েছে।`);
     } catch (err) {
       playErrorSound();
@@ -1263,6 +1414,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         updateCachedTx(tx.id, 'REJECTED', newTitle);
       }
       onUpdateTransactionStatus(tx.id, 'REJECTED', tx.amount, newTitle);
+      void adminSyncModeratorQueueStatus(tx.id, 'REJECTED');
       playClickSound();
       setStatusMsg(
         tx.type === 'WITHDRAW'
@@ -1310,6 +1462,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       const outcome = await adminForceUpdateTxStatusInFirestore(tx.id, nextStatus, newTitle);
       updateCachedTx(tx.id, nextStatus, newTitle);
       onUpdateTransactionStatus(tx.id, nextStatus, tx.amount, newTitle);
+      void adminSyncModeratorQueueStatus(tx.id, nextStatus);
       playSuccessSound();
       const label =
         nextStatus === 'COMPLETED'
@@ -1337,6 +1490,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setProcessingTxId(tx.id);
     try {
       await adminDeleteTransactionInFirestore(tx.id);
+      void adminSyncModeratorQueueStatus(tx.id, 'DELETE');
       removeCachedTx(tx.id);
       onDeleteTransaction?.(tx.id);
       playClickSound();
@@ -1556,13 +1710,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     );
   };
 
-  const handleSaveMoreGamesUrl = async (rawUrl: string): Promise<boolean> => {
+  const handleSaveMoreGamesUrl = async (
+    rawUrl: string
+  ): Promise<{ ok: boolean; error?: string }> => {
     const trimmed = rawUrl.trim();
     const normalized = trimmed ? normalizeExternalSiteUrl(trimmed) : '';
     if (trimmed && !normalized) {
       playErrorSound();
-      setStatusMsg('সঠিক "আরো গেম / মেইন সাইট লিংক" দিন (যেমন: https://example.com)।');
-      return false;
+      const msg = 'সঠিক ওয়েবসাইট লিংক দিন (যেমন: https://11xbdt.win)।';
+      setStatusMsg(msg);
+      return { ok: false, error: msg };
     }
     const next: SiteSettings = {
       ...siteSettings,
@@ -1570,7 +1727,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       showMoreGamesButton: draftSettings.showMoreGamesButton,
     };
     try {
-      await adminSaveSiteSettingsToFirestore(next);
+      await adminSaveMoreGamesUrlToFirestore(
+        normalized,
+        draftSettings.showMoreGamesButton,
+        next
+      );
       saveSiteSettings(next);
       onUpdateSiteSettings(next);
       setDraftSettings(next);
@@ -1580,11 +1741,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           ? `আরো গেম লিংক সফলভাবে আপডেট হয়েছে: ${normalized}`
           : 'আরো গেম লিংক খালি করা হয়েছে (ডিফল্ট লিংক চালু থাকবে)।'
       );
-      return true;
+      return { ok: true };
     } catch (err) {
       playErrorSound();
-      setStatusMsg(err instanceof Error ? err.message : 'লিংক সেভ করতে সমস্যা হয়েছে।');
-      return false;
+      const rawErr = err instanceof Error ? err.message : '';
+      let msg = 'Firebase-এ লিংক সেভ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।';
+      if (rawErr.includes('Missing or insufficient permissions')) {
+        msg = 'লিংক সেভ করার অনুমতি নেই — অনুগ্রহ করে অ্যাডমিন জিমেইল দিয়ে পুনরায় সাইন-ইন করে চেষ্টা করুন।';
+      } else if (rawErr) {
+        msg = 'লিংক সেভ করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।';
+      }
+      setStatusMsg(msg);
+      return { ok: false, error: msg };
     }
   };
 
@@ -1749,6 +1917,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       icon: MessageSquare,
     },
     {
+      id: 'moderator',
+      label: 'মডারেটর প্যানেল',
+      subLabel: 'Moderator',
+      icon: UserCog,
+    },
+    {
       id: 'settings',
       label: 'সেটিংস',
       subLabel: 'Settings',
@@ -1787,11 +1961,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         statusMsg={statusMsg}
         unauthorizedHost={unauthorizedHost}
         popupIssue={popupIssue}
+        storageIssue={storageIssue}
+        preferRedirect={isRedirectPreferredBrowser()}
         storedCreds={panelCreds}
         adminEmail={firebaseUser?.email}
         pendingLogin={pendingLogin}
         onClearPendingLogin={() => setPendingLogin(null)}
         onRequestGoogleAuth={handleGoogleLogin}
+        onRequestGooglePopup={handleGooglePopupLogin}
         onRequestGoogleRedirect={handleGoogleRedirectLogin}
         onCredentialsSaved={(creds) => setPanelCreds(creds)}
         onUnlocked={(creds) => {
@@ -2154,6 +2331,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               onGoSettings={() => selectSection('settings')}
               onToggleStatus={handleToggleTicketStatus}
               onDeleteTicket={handleDeleteTicket}
+            />
+          )}
+
+          {activeSection === 'moderator' && (
+            <AdminModeratorSection
+              allTxs={allTxs}
+              users={displayedUsers}
+              onStatusMsg={(msg) => setStatusMsg(msg)}
             />
           )}
 

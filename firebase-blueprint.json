@@ -850,6 +850,334 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ModeratorConfig": {
+      "title": "ModeratorConfig",
+      "description": "Admin-only configuration and live balance state for the single moderator panel account.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["main"]
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9._\\-]+$"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "balance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "totalApprovedDeposits": {
+          "type": "number",
+          "minimum": 0
+        },
+        "totalApprovedWithdrawals": {
+          "type": "number",
+          "minimum": 0
+        },
+        "totalRejected": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lookupKey": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sessionSecret": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "walletKey": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "lastLogId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "username",
+        "enabled",
+        "balance",
+        "totalApprovedDeposits",
+        "totalApprovedWithdrawals",
+        "totalRejected",
+        "lookupKey",
+        "sessionSecret",
+        "walletKey",
+        "updatedAt"
+      ]
+    },
+    "ModeratorLookup": {
+      "title": "ModeratorLookup",
+      "description": "Hashed credential lookup doc keyed by sha256(mod_v1:username:password). Zero enumeration, zero plaintext password.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sessionSecret": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "walletKey": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "key",
+        "sessionSecret",
+        "walletKey",
+        "username",
+        "active",
+        "updatedAt"
+      ]
+    },
+    "ModeratorWallet": {
+      "title": "ModeratorWallet",
+      "description": "Live read-only mirror of moderator balance and enabled flag keyed by sha256(wallet:sessionSecret).",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "balance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "totalApprovedDeposits": {
+          "type": "number",
+          "minimum": 0
+        },
+        "totalApprovedWithdrawals": {
+          "type": "number",
+          "minimum": 0
+        },
+        "totalRejected": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lastLogId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "key",
+        "username",
+        "enabled",
+        "balance",
+        "totalApprovedDeposits",
+        "totalApprovedWithdrawals",
+        "totalRejected",
+        "updatedAt"
+      ]
+    },
+    "ModeratorQueueItem": {
+      "title": "ModeratorQueueItem",
+      "description": "Minimal non-sensitive mirror of PENDING deposit and withdrawal requests visible only when moderator panel is enabled.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "type": {
+          "type": "string",
+          "enum": ["DEPOSIT", "WITHDRAW"]
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "method": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "senderPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "receiverPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "trxId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "COMPLETED", "REJECTED"]
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "username",
+        "type",
+        "amount",
+        "status",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ModeratorLog": {
+      "title": "ModeratorLog",
+      "description": "Immutable audit log of all moderator transaction actions and admin moderator panel changes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "APPROVE_DEPOSIT",
+            "REJECT_DEPOSIT",
+            "APPROVE_WITHDRAW",
+            "REJECT_WITHDRAW",
+            "ADMIN_CREDIT",
+            "ADMIN_DEBIT",
+            "ADMIN_TOGGLE",
+            "ADMIN_CREDS_UPDATE"
+          ]
+        },
+        "actor": {
+          "type": "string",
+          "enum": ["MODERATOR", "ADMIN"]
+        },
+        "modUsername": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "modKey": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "txId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "method": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "phoneOrTrx": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "modBalanceBefore": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "modBalanceAfter": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "actor",
+        "modUsername",
+        "amount",
+        "modBalanceBefore",
+        "modBalanceAfter",
+        "date",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -912,6 +1240,36 @@
         "$ref": "#/entities/SiteSettings"
       },
       "description": "Live site and cashier settings (main) and admin-only secrets (adminSecrets)."
+    },
+    "/moderatorConfig/{configId}": {
+      "schema": {
+        "$ref": "#/entities/ModeratorConfig"
+      },
+      "description": "Admin-only configuration and live balance cap for the single moderator panel account."
+    },
+    "/moderatorLookup/{lookupKey}": {
+      "schema": {
+        "$ref": "#/entities/ModeratorLookup"
+      },
+      "description": "Hashed credential lookup doc for moderator login without Gmail verification."
+    },
+    "/moderatorWallet/{walletKey}": {
+      "schema": {
+        "$ref": "#/entities/ModeratorWallet"
+      },
+      "description": "Live read-only mirror of moderator balance and enabled status keyed by sha256(wallet:sessionSecret)."
+    },
+    "/moderatorQueue/{txId}": {
+      "schema": {
+        "$ref": "#/entities/ModeratorQueueItem"
+      },
+      "description": "Minimal pending deposit/withdraw queue accessible when moderator panel is enabled."
+    },
+    "/moderatorLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/ModeratorLog"
+      },
+      "description": "Immutable audit log of all moderator and admin-moderator operations."
     }
   }
 }

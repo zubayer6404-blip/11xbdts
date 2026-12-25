@@ -230,9 +230,84 @@ export type ActiveTab =
   | 'profile'
   | 'register'
   | 'admin'
+  | 'moderator'
   | 'vip-club'
   | 'wallet'
   | 'ludo'
   | 'crash'
   | 'games'
   | 'game';
+
+export type ModeratorActionType =
+  | 'APPROVE_DEPOSIT'
+  | 'REJECT_DEPOSIT'
+  | 'APPROVE_WITHDRAW'
+  | 'REJECT_WITHDRAW'
+  | 'ADMIN_CREDIT'
+  | 'ADMIN_DEBIT'
+  | 'ADMIN_TOGGLE'
+  | 'ADMIN_CREDS_UPDATE';
+
+export interface ModeratorConfig {
+  id: 'main';
+  username: string;
+  enabled: boolean;
+  balance: number;
+  totalApprovedDeposits: number;
+  totalApprovedWithdrawals: number;
+  totalRejected: number;
+  lookupKey: string;
+  sessionSecret: string;
+  walletKey: string;
+  lastLogId?: string;
+}
+
+export interface ModeratorWalletState {
+  key: string;
+  username: string;
+  enabled: boolean;
+  balance: number;
+  totalApprovedDeposits: number;
+  totalApprovedWithdrawals: number;
+  totalRejected: number;
+  lastLogId?: string;
+}
+
+export interface ModeratorSession {
+  username: string;
+  sessionSecret: string;
+  walletKey: string;
+  loggedInAt: number;
+}
+
+export interface ModeratorQueueItem {
+  id: string;
+  userId: string;
+  username: string;
+  type: 'DEPOSIT' | 'WITHDRAW';
+  amount: number;
+  method?: PaymentMethod;
+  senderPhone?: string;
+  receiverPhone?: string;
+  trxId?: string;
+  status: TransactionStatus;
+  date: string;
+}
+
+export interface ModeratorLogEntry {
+  id: string;
+  action: ModeratorActionType;
+  actor: 'MODERATOR' | 'ADMIN';
+  modUsername: string;
+  txId?: string;
+  userId?: string;
+  username?: string;
+  amount: number;
+  method?: string;
+  phoneOrTrx?: string;
+  modBalanceBefore: number;
+  modBalanceAfter: number;
+  note?: string;
+  date: string;
+  createdAtMs: number;
+}

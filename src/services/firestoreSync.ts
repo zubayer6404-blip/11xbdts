@@ -772,7 +772,8 @@ export async function recordGameUpdateInFirestore(
 
 export async function submitDepositInFirestore(
   playerUid: string,
-  tx: Transaction
+  tx: Transaction,
+  playerUsername?: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const safeUid = sanitizeId(playerUid, 128);
   const safeTxId = sanitizeId(tx.id, 64);
@@ -795,6 +796,10 @@ export async function submitDepositInFirestore(
       };
     }
 
+    const resolvedName =
+      clampStr(playerUsername || String(userSnap.data().username || '') || safeUid, 64) ||
+      'Player';
+
     const payload: Record<string, unknown> = {
       id: safeTxId,
       userId: safeUid,
@@ -810,7 +815,25 @@ export async function submitDepositInFirestore(
     if (tx.method) payload.method = tx.method;
     if (tx.senderPhone) payload.senderPhone = clampStr(tx.senderPhone, 32);
 
-    await setDoc(doc(db, 'transactions', safeTxId), payload);
+    const queuePayload: Record<string, unknown> = {
+      id: safeTxId,
+      userId: safeUid,
+      username: resolvedName,
+      type: 'DEPOSIT',
+      amount: cleanAmount,
+      status: 'PENDING',
+      date: clampStr(tx.date || 'আজ', 64),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (tx.method) queuePayload.method = tx.method;
+    if (tx.senderPhone) queuePayload.senderPhone = clampStr(tx.senderPhone, 32);
+    if (cleanTrxId) queuePayload.trxId = cleanTrxId;
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'transactions', safeTxId), payload);
+    batch.set(doc(db, 'moderatorQueue', safeTxId), queuePayload);
+    await batch.commit();
     return { ok: true };
   } catch (error) {
     return {
@@ -822,7 +845,8 @@ export async function submitDepositInFirestore(
 
 export async function submitWithdrawalInFirestore(
   playerUid: string,
-  tx: Transaction
+  tx: Transaction,
+  playerUsername?: string
 ): Promise<
   | { ok: true; balance: number }
   | {
@@ -917,7 +941,25 @@ export async function submitWithdrawalInFirestore(
       if (tx.method) txPayload.method = tx.method;
       if (tx.receiverPhone) txPayload.receiverPhone = clampStr(tx.receiverPhone, 32);
 
+      const resolvedName =
+        clampStr(playerUsername || String(userSnap.data().username || '') || safeUid, 64) ||
+        'Player';
+      const queuePayload: Record<string, unknown> = {
+        id: safeTxId,
+        userId: safeUid,
+        username: resolvedName,
+        type: 'WITHDRAW',
+        amount: cleanAmount,
+        status: 'PENDING',
+        date: clampStr(tx.date || 'আজ', 64),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (tx.method) queuePayload.method = tx.method;
+      if (tx.receiverPhone) queuePayload.receiverPhone = clampStr(tx.receiverPhone, 32);
+
       trx.set(txRef, txPayload);
+      trx.set(doc(db, 'moderatorQueue', safeTxId), queuePayload);
       return { ok: true as const, balance: nextBalance };
     });
   } catch (error) {
@@ -2521,7 +2563,7 @@ export async function adminSaveSiteSettingsToFirestore(
       telegramSupport: clampStr(settings.telegramSupport || '', 128),
       supportPhone: clampStr(settings.supportPhone || '', 32),
       supportHours: clampStr(settings.supportHours || '', 64),
-      mainSiteUrl: clampStr(settings.mainSiteUrl || '', 160),
+      mainSiteUrl: clampStr(settings.mainSiteUrl || '', 500),
       showMoreGamesButton: Boolean(settings.showMoreGamesButton),
       newsEnabled: Boolean(settings.newsEnabled),
       announcementText: clampStr(settings.announcementText || '', 300),
@@ -2556,5 +2598,35 @@ export async function adminSaveSiteSettingsToFirestore(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminSaveMoreGamesUrlToFirestore(
+  mainSiteUrl: string,
+  showMoreGamesButton: boolean,
+  fallbackSettings?: SiteSettings
+): Promise<void> {
+  const path = 'siteSettings/main';
+  const docRef = doc(db, 'siteSettings', 'main');
+  try {
+    await updateDoc(docRef, {
+      mainSiteUrl: clampStr(mainSiteUrl || '', 500),
+      showMoreGamesButton: Boolean(showMoreGamesButton),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    if (code === 'not-found' && fallbackSettings) {
+      await adminSaveSiteSettingsToFirestore({
+        ...fallbackSettings,
+        mainSiteUrl: clampStr(mainSiteUrl || '', 500),
+        showMoreGamesButton: Boolean(showMoreGamesButton),
+      });
+      return;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

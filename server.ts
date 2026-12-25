@@ -370,7 +370,8 @@ app.use(express.json({ limit: '64kb' }));
 const MAX_RATE_BUCKETS = 5000;
 const RATE_CLEANUP_INTERVAL_MS = 5 * 60_000;
 const rateBuckets = new Map<string, number[]>();
-const recentNotifyDedup = new Map<string, number>();
+const recentNotifyDedup = new Map<string, { ts: number; ttlMs: number }>();
+const inFlightNotifyKeys = new Set<string>();
 
 const RATE_WINDOW_MS = 60_000;
 const QUIZ_MAX_PER_IP = 15;
@@ -378,6 +379,7 @@ const QUIZ_MAX_GLOBAL = 120;
 const NOTIFY_MAX_PER_IP = 1000;
 const NOTIFY_MAX_GLOBAL = 5000;
 const NOTIFY_DEDUP_MS = 10_000;
+const NOTIFY_EVENT_ID_DEDUP_MS = 60_000;
 const TEST_MAX_PER_WINDOW = 6;
 
 function getClientIp(req: Request): string {
@@ -405,18 +407,24 @@ function checkRateLimit(key: string, maxRequests: number, windowMs = RATE_WINDOW
   return true;
 }
 
-function isDuplicateNotify(fingerprint: string): boolean {
+function hasRecentSuccessfulNotify(fingerprint: string): boolean {
   const now = Date.now();
-  const prev = recentNotifyDedup.get(fingerprint);
-  if (prev && now - prev < NOTIFY_DEDUP_MS) {
+  const entry = recentNotifyDedup.get(fingerprint);
+  if (!entry) return false;
+  if (now - entry.ts < entry.ttlMs) {
     return true;
   }
-  if (recentNotifyDedup.size >= 1000) {
+  recentNotifyDedup.delete(fingerprint);
+  return false;
+}
+
+function recordSuccessfulNotify(fingerprint: string, ttlMs: number): void {
+  const now = Date.now();
+  if (recentNotifyDedup.size >= 2000) {
     const oldestKey = recentNotifyDedup.keys().next().value;
     if (oldestKey !== undefined) recentNotifyDedup.delete(oldestKey);
   }
-  recentNotifyDedup.set(fingerprint, now);
-  return false;
+  recentNotifyDedup.set(fingerprint, { ts: now, ttlMs });
 }
 
 const cleanupTimer = setInterval(() => {
@@ -426,8 +434,8 @@ const cleanupTimer = setInterval(() => {
     if (fresh.length === 0) rateBuckets.delete(k);
     else rateBuckets.set(k, fresh);
   }
-  for (const [k, ts] of recentNotifyDedup.entries()) {
-    if (now - ts >= NOTIFY_DEDUP_MS) recentNotifyDedup.delete(k);
+  for (const [k, entry] of recentNotifyDedup.entries()) {
+    if (now - entry.ts >= entry.ttlMs) recentNotifyDedup.delete(k);
   }
 }, RATE_CLEANUP_INTERVAL_MS);
 cleanupTimer.unref?.();
@@ -597,15 +605,37 @@ interface RuntimeTelegramConfig {
 }
 
 // Held strictly in server memory (never written to disk, never exposed publicly).
-// Env vars (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) always take precedence if configured.
+// Valid env vars (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID) take precedence,
+// with automatic fallback to runtimeTelegramConfig if env vars are missing, malformed, or rejected.
 let runtimeTelegramConfig: RuntimeTelegramConfig | null = null;
+let lastTelegramError: string | null = null;
+let lastTelegramOkAt: string | null = null;
 
-function getEffectiveTelegramConfig(): { token: string; chatId: string } | null {
-  const envToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  const envChatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
-  if (envToken && envChatId) {
-    return { token: envToken, chatId: envChatId };
-  }
+function cleanSecretEnvValue(raw?: string): string {
+  return (raw || '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF\u00A0]+/g, '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
+function getEnvTelegramConfig(): {
+  token: string;
+  chatId: string;
+  present: boolean;
+  valid: boolean;
+} {
+  const token = cleanSecretEnvValue(process.env.TELEGRAM_BOT_TOKEN);
+  const chatId = cleanSecretEnvValue(process.env.TELEGRAM_CHAT_ID);
+  const present = Boolean(token || chatId);
+  const valid =
+    Boolean(token && chatId) &&
+    TELEGRAM_TOKEN_REGEX.test(token) &&
+    TELEGRAM_CHAT_ID_REGEX.test(chatId);
+  return { token, chatId, present, valid };
+}
+
+function getRuntimeTelegramConfig(): { token: string; chatId: string } | null {
   if (
     runtimeTelegramConfig &&
     runtimeTelegramConfig.enabled &&
@@ -620,25 +650,40 @@ function getEffectiveTelegramConfig(): { token: string; chatId: string } | null 
   return null;
 }
 
-async function sendTelegramAlert(text: string): Promise<ChannelSendResult> {
-  const cfg = getEffectiveTelegramConfig();
-  if (!cfg) {
-    return { ok: false, skipped: true, error: 'TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID সেট করা হয়নি' };
+function getEffectiveTelegramConfig(): {
+  token: string;
+  chatId: string;
+  source: 'env' | 'runtime';
+} | null {
+  const envCfg = getEnvTelegramConfig();
+  if (envCfg.valid) {
+    return { token: envCfg.token, chatId: envCfg.chatId, source: 'env' };
   }
+  const rtCfg = getRuntimeTelegramConfig();
+  if (rtCfg) {
+    return { token: rtCfg.token, chatId: rtCfg.chatId, source: 'runtime' };
+  }
+  return null;
+}
+
+async function postTelegramMessage(
+  token: string,
+  chatId: string,
+  text: string
+): Promise<{ ok: boolean; status?: number; error?: string }> {
   try {
-    const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.token)}/sendMessage`, {
+    const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        chat_id: cfg.chatId,
+        chat_id: chatId,
         text,
         disable_web_page_preview: true,
       }),
       signal: AbortSignal.timeout(8000),
     });
     if (!resp.ok) {
-      console.warn(`[notify/telegram] sendMessage failed with status ${resp.status}`);
-      return { ok: false, error: `Telegram error (${resp.status})` };
+      return { ok: false, status: resp.status, error: `Telegram error (${resp.status})` };
     }
     return { ok: true };
   } catch (err) {
@@ -648,6 +693,44 @@ async function sendTelegramAlert(text: string): Promise<ChannelSendResult> {
     );
     return { ok: false, error: 'Telegram সংযোগ ব্যর্থ হয়েছে' };
   }
+}
+
+async function sendTelegramAlert(text: string): Promise<ChannelSendResult> {
+  const cfg = getEffectiveTelegramConfig();
+  if (!cfg) {
+    lastTelegramError = getEnvTelegramConfig().present
+      ? 'env_format_invalid'
+      : 'not_configured';
+    return { ok: false, skipped: true, error: 'TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID সেট করা হয়নি' };
+  }
+  const primary = await postTelegramMessage(cfg.token, cfg.chatId, text);
+  if (primary.ok) {
+    lastTelegramError = null;
+    lastTelegramOkAt = new Date().toISOString();
+    return { ok: true };
+  }
+
+  console.warn(
+    `[notify/telegram] sendMessage (${cfg.source}) failed: ${primary.error || 'unknown'}`
+  );
+
+  // If env credentials failed (e.g. typo/wrong chatId/old bot) and a different valid runtime config exists, retry once with it.
+  if (cfg.source === 'env') {
+    const rtCfg = getRuntimeTelegramConfig();
+    if (rtCfg && (rtCfg.token !== cfg.token || rtCfg.chatId !== cfg.chatId)) {
+      const retry = await postTelegramMessage(rtCfg.token, rtCfg.chatId, text);
+      if (retry.ok) {
+        lastTelegramError = null;
+        lastTelegramOkAt = new Date().toISOString();
+        return { ok: true };
+      }
+      lastTelegramError = retry.status ? `http_${retry.status}` : 'network_error';
+      return { ok: false, error: retry.error || 'Telegram সংযোগ ব্যর্থ হয়েছে' };
+    }
+  }
+
+  lastTelegramError = primary.status ? `http_${primary.status}` : 'network_error';
+  return { ok: false, error: primary.error || 'Telegram সংযোগ ব্যর্থ হয়েছে' };
 }
 
 interface NtfyOverrideConfig {
@@ -737,10 +820,19 @@ async function verifyAdminBearerToken(req: Request): Promise<boolean> {
 }
 
 app.get('/api/notify/status', (_req: Request, res: Response) => {
-  const telegramConfigured = Boolean(getEffectiveTelegramConfig());
-  const rawTopic = (process.env.NTFY_TOPIC || '').trim();
+  const envCfg = getEnvTelegramConfig();
+  const effective = getEffectiveTelegramConfig();
+  const rawTopic = cleanSecretEnvValue(process.env.NTFY_TOPIC);
   const ntfyConfigured = Boolean(rawTopic && /^[a-zA-Z0-9_-]{3,128}$/.test(rawTopic));
-  res.json({ telegramConfigured, ntfyConfigured });
+  res.json({
+    telegramConfigured: Boolean(effective),
+    telegramSource: effective ? effective.source : 'none',
+    telegramEnvPresent: envCfg.present,
+    telegramEnvFormatValid: envCfg.valid,
+    lastTelegramError,
+    lastTelegramOkAt,
+    ntfyConfigured,
+  });
 });
 
 app.post('/api/notify/telegram-config', async (req: Request, res: Response) => {
@@ -756,8 +848,9 @@ app.post('/api/notify/telegram-config', async (req: Request, res: Response) => {
   }
 
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const token = typeof body.token === 'string' ? body.token.trim().slice(0, 128) : '';
-  const chatId = typeof body.chatId === 'string' ? body.chatId.trim().slice(0, 64) : '';
+  const token = typeof body.token === 'string' ? cleanSecretEnvValue(body.token).slice(0, 128) : '';
+  const chatId =
+    typeof body.chatId === 'string' ? cleanSecretEnvValue(body.chatId).slice(0, 64) : '';
   const enabled = body.enabled !== false;
 
   if (!token || !chatId) {
@@ -772,6 +865,7 @@ app.post('/api/notify/telegram-config', async (req: Request, res: Response) => {
   }
 
   runtimeTelegramConfig = { token, chatId, enabled };
+  lastTelegramError = null;
   res.json({
     ok: true,
     telegramConfigured: Boolean(getEffectiveTelegramConfig()),
@@ -795,6 +889,7 @@ app.post('/api/notify', async (req: Request, res: Response) => {
   const wantNtfy = channels.ntfy !== false;
   const ev = body.event && typeof body.event === 'object' ? body.event : {};
   const type = safeClip(ev.type, 20).toUpperCase();
+  const eventId = safeClip(ev.eventId, 80);
 
   const username = safeClip(ev.username, 64) || 'অজানা';
   const phone = safeClip(ev.phone, 32);
@@ -803,6 +898,7 @@ app.post('/api/notify', async (req: Request, res: Response) => {
   const receiverPhone = safeClip(ev.receiverPhone, 32);
   const trxId = safeClip(ev.trxId, 64);
   const referralCode = safeClip(ev.referralCode, 32);
+  const desiredCode = safeClip(ev.desiredCode, 32);
   const message = safeClip(ev.message, 400);
   const rawAmount = Number(ev.amount);
   const amountText = Number.isFinite(rawAmount) && rawAmount >= 0 ? `৳${rawAmount.toFixed(0)}` : '';
@@ -824,6 +920,7 @@ app.post('/api/notify', async (req: Request, res: Response) => {
       ...(senderPhone ? [`প্রেরক নম্বর: ${senderPhone}`] : []),
       ...(trxId ? [`TrxID: ${trxId}`] : ['TrxID: দেওয়া হয়নি']),
       `সময়: ${timeText}`,
+      `👉 অ্যাডমিন প্যানেল থেকে যাচাই করে অ্যাপ্রুভ করুন।`,
     ];
   } else if (type === 'WITHDRAW') {
     titleAscii = `[${siteName}] New Withdraw ${amountText.replace(/৳/g, 'BDT ')}`.trim();
@@ -836,6 +933,7 @@ app.post('/api/notify', async (req: Request, res: Response) => {
       ...(method ? [`মাধ্যম: ${method}`] : []),
       ...(receiverPhone ? [`রিসিভার নম্বর: ${receiverPhone}`] : []),
       `সময়: ${timeText}`,
+      `👉 অ্যাডমিন প্যানেল থেকে পেমেন্ট সম্পন্ন করুন।`,
     ];
   } else if (type === 'REGISTER') {
     titleAscii = `[${siteName}] New User Registered`;
@@ -859,31 +957,61 @@ app.post('/api/notify', async (req: Request, res: Response) => {
       ...(message ? [`বার্তা: ${message}`] : []),
       `সময়: ${timeText}`,
     ];
+  } else if (type === 'AFFILIATE') {
+    titleAscii = `[${siteName}] New Affiliate Application`;
+    tags = ['handshake', 'sparkles'];
+    bodyLines = [
+      `🤝 নতুন এফিলিয়েট/রেফারেল আবেদন (${siteName})`,
+      `নাম: ${username}`,
+      ...(phone ? [`মোবাইল: ${phone}`] : []),
+      ...(desiredCode ? [`পছন্দের কোড: ${desiredCode}`] : []),
+      ...(message ? [`তথ্য: ${message}`] : []),
+      `সময়: ${timeText}`,
+      `👉 অ্যাডমিন প্যানেল থেকে আবেদন যাচাই করুন।`,
+    ];
   } else {
     res.status(400).json({ ok: false, error: 'Invalid event type' });
     return;
   }
 
-  const dedupKey = `${type}:${username}:${phone}:${amountText}:${method}:${trxId}:${message.slice(0, 60)}`;
-  if (isDuplicateNotify(dedupKey)) {
+  const dedupKey = eventId
+    ? `${type}:id:${eventId}`
+    : `${type}:${username}:${phone}:${senderPhone}:${receiverPhone}:${amountText}:${method}:${trxId}:${desiredCode}:${message.slice(0, 60)}`;
+  const dedupTtlMs = eventId ? NOTIFY_EVENT_ID_DEDUP_MS : NOTIFY_DEDUP_MS;
+
+  if (hasRecentSuccessfulNotify(dedupKey) || inFlightNotifyKeys.has(dedupKey)) {
     res.json({ ok: true, deduplicated: true });
     return;
   }
 
-  const finalMessage = bodyLines.join('\n');
+  inFlightNotifyKeys.add(dedupKey);
+  try {
+    const finalMessage = bodyLines.join('\n');
 
-  const [telegram, ntfy] = await Promise.all([
-    wantTelegram ? sendTelegramAlert(finalMessage) : Promise.resolve({ ok: false, skipped: true }),
-    wantNtfy
-      ? sendNtfyAlert(titleAscii, finalMessage, priority, tags)
-      : Promise.resolve({ ok: false, skipped: true }),
-  ]);
+    const [telegram, ntfy] = await Promise.all([
+      wantTelegram
+        ? sendTelegramAlert(finalMessage)
+        : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
+      wantNtfy
+        ? sendNtfyAlert(titleAscii, finalMessage, priority, tags)
+        : Promise.resolve({ ok: false, skipped: true } as ChannelSendResult),
+    ]);
 
-  res.json({
-    ok: telegram.ok || ntfy.ok,
-    telegram,
-    ntfy,
-  });
+    const anyOk = telegram.ok || ntfy.ok;
+    // Only record dedup when at least one channel actually delivered the alert,
+    // so a failed server attempt never swallows a later fallback/retry.
+    if (anyOk) {
+      recordSuccessfulNotify(dedupKey, dedupTtlMs);
+    }
+
+    res.json({
+      ok: anyOk,
+      telegram,
+      ntfy,
+    });
+  } finally {
+    inFlightNotifyKeys.delete(dedupKey);
+  }
 });
 
 app.post('/api/notify/test', async (req: Request, res: Response) => {

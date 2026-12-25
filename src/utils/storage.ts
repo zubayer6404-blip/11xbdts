@@ -559,23 +559,25 @@ export function promptBrowserSaveAccount(id: string, password: string, name?: st
 }
 
 export function normalizeExternalSiteUrl(raw?: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    if (!/^https?:\/\//i.test(trimmed)) return '';
+  const cleaned = (raw || '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF\u00A0]+/g, '')
+    .trim();
+  if (!cleaned) return '';
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleaned)) {
+    if (!/^https?:\/\//i.test(cleaned)) return '';
     try {
-      const parsed = new URL(trimmed);
+      const parsed = new URL(cleaned);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
-      return parsed.href.slice(0, 160);
+      return parsed.href.slice(0, 500);
     } catch {
       return '';
     }
   }
-  if (/\s/.test(trimmed) || !trimmed.includes('.')) return '';
+  if (/\s/.test(cleaned) || !cleaned.includes('.')) return '';
   try {
-    const parsed = new URL(`https://${trimmed}`);
+    const parsed = new URL(`https://${cleaned}`);
     if (!parsed.hostname || !parsed.hostname.includes('.')) return '';
-    return parsed.href.slice(0, 160);
+    return parsed.href.slice(0, 500);
   } catch {
     return '';
   }
