@@ -5,12 +5,16 @@ import { useLanguage } from '../i18n/LanguageContext';
 
 interface SavePasswordPopupProps {
   pendingCreds: { identifier: string; password: string; displayName?: string } | null;
+  title?: string;
+  subtitle?: string;
   onSave: () => void;
   onDismiss: () => void;
 }
 
 export const SavePasswordPopup: React.FC<SavePasswordPopupProps> = ({
   pendingCreds,
+  title,
+  subtitle,
   onSave,
   onDismiss,
 }) => {
@@ -32,12 +36,13 @@ export const SavePasswordPopup: React.FC<SavePasswordPopupProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-black text-white leading-tight">
-                {isEn ? 'Save password?' : 'পাসওয়ার্ড সেভ করবেন?'}
+                {title || (isEn ? 'Save password?' : 'পাসওয়ার্ড সেভ করবেন?')}
               </h3>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                {isEn
-                  ? 'Keep your 11xbdts login details saved for next time'
-                  : 'পরবর্তী লগইনের জন্য 11xbdts অ্যাকাউন্ট তথ্য সেভ রাখুন'}
+                {subtitle ||
+                  (isEn
+                    ? 'Keep your 11xbdts login details saved for next time'
+                    : 'পরবর্তী লগইনের জন্য 11xbdts অ্যাকাউন্ট তথ্য সেভ রাখুন')}
               </p>
             </div>
           </div>

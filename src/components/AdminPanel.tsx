@@ -106,6 +106,8 @@ import {
   DEFAULT_SITE_LOGO_URL,
   saveSiteSettings,
   getEffectiveGames,
+  normalizeExternalSiteUrl,
+  promptBrowserSaveAccount,
 } from '../utils/storage';
 import { MINI_GAMES } from '../data/gamesData';
 import { playClickSound, playSuccessSound, playErrorSound } from '../utils/audio';
@@ -123,6 +125,7 @@ import {
 import { AdminSettingsSection } from './admin/AdminSettingsSection';
 import { AdminAuthGate } from './admin/AdminAuthGate';
 import { StoredAdminPanelCredentials } from '../utils/adminCredentials';
+import { SavePasswordPopup } from './SavePasswordPopup';
 
 interface AdminPanelProps {
   transactions: Transaction[];
@@ -263,6 +266,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [loadingPanelCreds, setLoadingPanelCreds] = useState(false);
   const [panelCredsLoaded, setPanelCredsLoaded] = useState(false);
   const [isPanelUnlocked, setIsPanelUnlocked] = useState(false);
+  const [pendingSaveAdminCreds, setPendingSaveAdminCreds] = useState<{
+    identifier: string;
+    password: string;
+    displayName?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!authReady || !isAdminVerified) {
@@ -1360,6 +1368,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       return;
     }
 
+    const rawMainSiteUrl = (draftSettings.mainSiteUrl || '').trim();
+    const normalizedMainSiteUrl = rawMainSiteUrl ? normalizeExternalSiteUrl(rawMainSiteUrl) : '';
+    if (rawMainSiteUrl && !normalizedMainSiteUrl) {
+      playErrorSound();
+      setSavingSettings(false);
+      setStatusMsg('সঠিক "আরো গেম / মেইন সাইট লিংক" দিন (যেমন: https://example.com)।');
+      return;
+    }
+
     const cleaned: SiteSettings = {
       ...draftSettings,
       siteName: (draftSettings.siteName || '11xbdts').trim().slice(0, 40) || '11xbdts',
@@ -1376,7 +1393,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       telegramSupport: draftSettings.telegramSupport.trim(),
       supportPhone: draftSettings.supportPhone.trim(),
       supportHours: draftSettings.supportHours.trim(),
-      mainSiteUrl: (draftSettings.mainSiteUrl || '').trim(),
+      mainSiteUrl: normalizedMainSiteUrl,
       announcementText: draftSettings.announcementText.trim(),
       notifyWhatsappNumber: draftSettings.notifyWhatsappNumber.trim(),
       notifyTelegramTarget: draftSettings.notifyTelegramTarget.trim(),
@@ -1408,6 +1425,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       }
       saveSiteSettings(cleaned);
       onUpdateSiteSettings(cleaned);
+      setDraftSettings(cleaned);
       playSuccessSound();
       setStatusMsg('সকল সেটিংস (পেমেন্ট, লোগো, ব্যানার ও নোটিফিকেশন) Firebase-এ স্থায়ীভাবে সেভ ও লাইভে আপডেট হয়েছে!');
     } catch (err) {
@@ -1479,7 +1497,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         notifyTelegramChatId: cleanChatId,
       };
       await adminSaveSecretsToFirestore(cleanedSecrets);
-      await adminSaveSiteSettingsToFirestore(nextSettings);
+      if (nextSettings.notifyTelegramEnabled !== siteSettings.notifyTelegramEnabled) {
+        await adminSaveSiteSettingsToFirestore(nextSettings);
+      }
       if (firebaseUser) {
         const idToken = await firebaseUser.getIdToken().catch(() => '');
         if (idToken) {
@@ -1534,6 +1554,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       { tutorials },
       'ভিডিও গাইড তালিকা লাইভে আপডেট হয়েছে!'
     );
+  };
+
+  const handleSaveMoreGamesUrl = async (rawUrl: string): Promise<boolean> => {
+    const trimmed = rawUrl.trim();
+    const normalized = trimmed ? normalizeExternalSiteUrl(trimmed) : '';
+    if (trimmed && !normalized) {
+      playErrorSound();
+      setStatusMsg('সঠিক "আরো গেম / মেইন সাইট লিংক" দিন (যেমন: https://example.com)।');
+      return false;
+    }
+    const next: SiteSettings = {
+      ...siteSettings,
+      mainSiteUrl: normalized,
+      showMoreGamesButton: draftSettings.showMoreGamesButton,
+    };
+    try {
+      await adminSaveSiteSettingsToFirestore(next);
+      saveSiteSettings(next);
+      onUpdateSiteSettings(next);
+      setDraftSettings(next);
+      playSuccessSound();
+      setStatusMsg(
+        normalized
+          ? `আরো গেম লিংক সফলভাবে আপডেট হয়েছে: ${normalized}`
+          : 'আরো গেম লিংক খালি করা হয়েছে (ডিফল্ট লিংক চালু থাকবে)।'
+      );
+      return true;
+    } catch (err) {
+      playErrorSound();
+      setStatusMsg(err instanceof Error ? err.message : 'লিংক সেভ করতে সমস্যা হয়েছে।');
+      return false;
+    }
   };
 
   const handleToggleTicketStatus = async (ticket: SupportTicket) => {
@@ -1742,10 +1794,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         onRequestGoogleAuth={handleGoogleLogin}
         onRequestGoogleRedirect={handleGoogleRedirectLogin}
         onCredentialsSaved={(creds) => setPanelCreds(creds)}
-        onUnlocked={() => setIsPanelUnlocked(true)}
+        onUnlocked={(creds) => {
+          setIsPanelUnlocked(true);
+          if (creds?.username && creds?.password) {
+            try {
+              window.localStorage.setItem('11xbdts_admin_last_user_v1', creds.username.trim());
+            } catch {
+              // ignore storage errors
+            }
+            setPendingSaveAdminCreds({
+              identifier: creds.username.trim(),
+              password: creds.password,
+              displayName: `${siteSettings.siteName || '11xbdts'} Admin`,
+            });
+          }
+        }}
         onBackHome={onBackHome}
         onGoogleSignOut={() => {
           setPendingLogin(null);
+          setPendingSaveAdminCreds(null);
           setIsPanelUnlocked(false);
           signOut(auth);
         }}
@@ -1856,6 +1923,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto">
+      <SavePasswordPopup
+        pendingCreds={pendingSaveAdminCreds}
+        title="অ্যাডমিন লগইন সেভ করবেন?"
+        subtitle="পরবর্তী লগইনের জন্য ব্রাউজার পাসওয়ার্ড ম্যানেজারে সেভ রাখুন"
+        onSave={() => {
+          if (pendingSaveAdminCreds) {
+            try {
+              window.localStorage.setItem(
+                '11xbdts_admin_last_user_v1',
+                pendingSaveAdminCreds.identifier
+              );
+            } catch {
+              // ignore
+            }
+            promptBrowserSaveAccount(
+              pendingSaveAdminCreds.identifier,
+              pendingSaveAdminCreds.password,
+              pendingSaveAdminCreds.displayName
+            );
+          }
+          setPendingSaveAdminCreds(null);
+        }}
+        onDismiss={() => setPendingSaveAdminCreds(null)}
+      />
       {/* Mobile Left Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
@@ -2076,6 +2167,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               onSaveAll={handleSaveSiteSettings}
               onSaveNtfy={handleSaveNtfyConfig}
               onSaveTelegram={handleSaveTelegramConfig}
+              onSaveMoreGamesUrl={handleSaveMoreGamesUrl}
               onResetDefaults={() => {
                 playClickSound();
                 setDraftSettings(DEFAULT_SITE_SETTINGS);

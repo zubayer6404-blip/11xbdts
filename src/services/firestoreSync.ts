@@ -2259,9 +2259,16 @@ function sanitizeNtfyTopicForRule(raw?: string): string {
 }
 
 function sanitizeNtfyServerForRule(raw?: string): string {
-  const trimmed = (raw || '').trim().replace(/\/+$/, '').slice(0, 200);
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
   if (!trimmed) return 'https://ntfy.sh';
-  return /^https:\/\/.+/i.test(trimmed) ? trimmed : 'https://ntfy.sh';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return 'https://ntfy.sh';
+    const normalized = (parsed.origin + parsed.pathname.replace(/\/+$/, '')).slice(0, 200);
+    return /^https:\/\/[^\s]+$/.test(normalized) ? normalized : 'https://ntfy.sh';
+  } catch {
+    return 'https://ntfy.sh';
+  }
 }
 
 export async function adminSaveSecretsToFirestore(
@@ -2356,10 +2363,13 @@ function cleanTutorialsList(list?: TutorialGuide[]): TutorialGuide[] {
 
 function cleanGameOverridesList(list?: GameOverrideItem[]): GameOverrideItem[] {
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 60).map((g) => {
-    const obj: GameOverrideItem = {
-      id: sanitizeId(String(g.id), 64),
-    };
+  return list
+    .filter((g): g is GameOverrideItem => Boolean(g && typeof g === 'object' && g.id))
+    .slice(0, 60)
+    .map((g) => {
+      const obj: GameOverrideItem = {
+        id: sanitizeId(String(g.id), 64),
+      };
     if (g.title !== undefined) obj.title = clampStr(String(g.title), 80);
     if (g.category !== undefined) obj.category = g.category;
     if (g.categoryLabel !== undefined) obj.categoryLabel = clampStr(String(g.categoryLabel), 40);
@@ -2474,9 +2484,12 @@ export async function adminSaveSiteSettingsToFirestore(
   settings: SiteSettings
 ): Promise<void> {
   const path = 'siteSettings/main';
-  const minDeposit = Math.max(1, Math.round(Number(settings.minDeposit) || 50));
-  const maxDeposit = Math.max(minDeposit, Math.round(Number(settings.maxDeposit) || 25000));
-  const minWithdraw = Math.max(1, Math.round(Number(settings.minWithdraw) || 50));
+  const minDeposit = Math.min(1000000, Math.max(1, Math.round(Number(settings.minDeposit) || 50)));
+  const maxDeposit = Math.min(
+    1000000,
+    Math.max(minDeposit, Math.round(Number(settings.maxDeposit) || 25000))
+  );
+  const minWithdraw = Math.min(1000000, Math.max(1, Math.round(Number(settings.minWithdraw) || 50)));
 
   try {
     await setDoc(doc(db, 'siteSettings', 'main'), {

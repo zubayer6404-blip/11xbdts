@@ -39,7 +39,8 @@ const CATEGORY_EN: Record<string, string> = {
   'খেলাধুলা': 'Sports',
 };
 
-const QUESTION_TIME_LIMIT = 5;
+const QUESTION_TIME_LIMIT = 10;
+const SESSION_QUESTION_LIMIT = 10;
 const AUTO_ADVANCE_DELAY_MS = 1400;
 const LIVE_BATCH_SIZE = 6;
 const PREFETCH_THRESHOLD = 3;
@@ -437,6 +438,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
 
   const ensureQueueHeadroom = useCallback(
     (targetIdx: number) => {
+      if (queueRef.current.length >= SESSION_QUESTION_LIMIT) return;
       const remaining = queueRef.current.length - (targetIdx + 1);
       if (modeRef.current === 'live') {
         if (remaining <= PREFETCH_THRESHOLD && !prefetchInFlightRef.current) {
@@ -483,11 +485,17 @@ export const QuizGame: React.FC<QuizGameProps> = ({
   const scheduleAutoAdvance = useCallback(
     (idxAtAnswer: number) => {
       clearAutoAdvanceTimer();
-      ensureQueueHeadroom(idxAtAnswer);
+      const nextIdx = idxAtAnswer + 1;
+      if (nextIdx < SESSION_QUESTION_LIMIT) {
+        ensureQueueHeadroom(idxAtAnswer);
+      }
 
       autoNextTimerRef.current = window.setTimeout(() => {
         autoNextTimerRef.current = null;
-        const nextIdx = idxAtAnswer + 1;
+        if (nextIdx >= SESSION_QUESTION_LIMIT) {
+          handleFinishQuiz();
+          return;
+        }
         setCurrentIndex(nextIdx);
         currentIndexRef.current = nextIdx;
         setSelectedOption(null);
@@ -522,7 +530,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
         }
       }, AUTO_ADVANCE_DELAY_MS);
     },
-    [clearAutoAdvanceTimer, ensureQueueHeadroom, fetchLiveBatch, initialCategory, poolQuestions, recordSeenQuestions]
+    [clearAutoAdvanceTimer, ensureQueueHeadroom, fetchLiveBatch, handleFinishQuiz, initialCategory, poolQuestions, recordSeenQuestions]
   );
 
   // Reset timer cleanly when user logs in while waiting
@@ -697,9 +705,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
 
             <div className="rounded-xl bg-[#0A0E17]/80 border border-white/10 p-4 sm:p-5 space-y-2">
               <p className="text-sm sm:text-base font-black text-white">
-                {isEn
-                  ? 'Live Endless Quiz — Fresh Questions Every Time'
-                  : 'লাইভ আনলিমিটেড কুইজ — প্রতিবার সম্পূর্ণ নতুন প্রশ্ন'}
+                {isEn ? 'Live Unlimited Quiz' : 'লাইভ আনলিমিটেড কুইজ'}
               </p>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                 {isEn ? (
@@ -718,8 +724,8 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 <Radio className="w-3.5 h-3.5 text-emerald-400" />
                 <span>
                   {isEn
-                    ? 'Unlimited live questions (∞) · 5s per question · Finish anytime'
-                    : 'অসীম লাইভ প্রশ্ন (∞) · প্রতিটিতে ৫ সেকেন্ড · যেকোনো সময় শেষ করে ফলাফল দেখুন'}
+                    ? '10 questions per session · 10s per question'
+                    : 'প্রতি সেশনে ১০টি প্রশ্ন · প্রতিটিতে ১০ সেকেন্ড'}
                 </span>
               </div>
             </div>
@@ -791,7 +797,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 {isEn ? 'Answered' : 'মোট উত্তর'}
               </div>
               <div className="text-xl font-black text-white tabular-nums mt-1">
-                {answeredCount} {isEn ? '' : 'টি'}
+                {answeredCount} / {SESSION_QUESTION_LIMIT} {isEn ? '' : 'টি'}
               </div>
             </div>
 
@@ -915,12 +921,12 @@ export const QuizGame: React.FC<QuizGameProps> = ({
               {isEn ? (
                 <>
                   Earn <strong className="text-emerald-400">+৳10</strong> per right answer,{' '}
-                  <strong className="text-rose-400">-৳5</strong> for wrong. Play endlessly and finish anytime!
+                  <strong className="text-rose-400">-৳5</strong> for wrong. 10 questions per session!
                 </>
               ) : (
                 <>
                   প্রতি সঠিক উত্তরে <strong className="text-emerald-400">+৳১০</strong>, ভুল উত্তরে{' '}
-                  <strong className="text-rose-400">-৳৫</strong>। ইচ্ছামতো খেলে যেকোনো সময় শেষ করুন!
+                  <strong className="text-rose-400">-৳৫</strong>। প্রতি সেশনে ১০টি প্রশ্ন!
                 </>
               )}
             </p>
@@ -1025,7 +1031,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                 <span className="font-bold text-amber-300">{displayCategory}</span>
                 <span>·</span>
                 <span className="tabular-nums">
-                  {isEn ? 'Question' : 'প্রশ্ন'} #{currentIndex + 1}
+                  {isEn ? 'Question' : 'প্রশ্ন'} {Math.min(currentIndex + 1, SESSION_QUESTION_LIMIT)} / {SESSION_QUESTION_LIMIT}
                 </span>
                 {streak > 1 && (
                   <>
@@ -1042,14 +1048,14 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                   className={`w-4 h-4 ${
                     !user
                       ? 'text-slate-400'
-                      : timeLeft <= 2
+                      : timeLeft <= 3
                         ? 'text-rose-400 animate-pulse'
                         : 'text-amber-400'
                   }`}
                 />
                 <span
                   className={`text-sm font-black tabular-nums ${
-                    !user ? 'text-slate-400' : timeLeft <= 2 ? 'text-rose-400' : 'text-white'
+                    !user ? 'text-slate-400' : timeLeft <= 3 ? 'text-rose-400' : 'text-white'
                   }`}
                 >
                   {timeLeft} {isEn ? 'sec' : 'সেকেন্ড'}
@@ -1060,7 +1066,7 @@ export const QuizGame: React.FC<QuizGameProps> = ({
             <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden mt-2.5 mb-5">
               <div
                 className={`h-full transition-all duration-1000 ${
-                  timeLeft <= 2 ? 'bg-rose-500' : 'bg-gradient-to-r from-[#FCD34D] to-[#F59E0B]'
+                  timeLeft <= 3 ? 'bg-rose-500' : 'bg-gradient-to-r from-[#FCD34D] to-[#F59E0B]'
                 }`}
                 style={{ width: `${(timeLeft / QUESTION_TIME_LIMIT) * 100}%` }}
               />
@@ -1136,7 +1142,13 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                   <span className="text-[11px] font-bold text-amber-300 inline-flex items-center gap-1">
                     <Award className="w-3.5 h-3.5" />
                     <span>
-                      {isEn ? 'Next question loading...' : 'পরবর্তী প্রশ্ন আসছে...'}
+                      {currentIndex + 1 >= SESSION_QUESTION_LIMIT
+                        ? isEn
+                          ? 'Preparing results...'
+                          : 'ফলাফল তৈরি হচ্ছে...'
+                        : isEn
+                          ? 'Next question loading...'
+                          : 'পরবর্তী প্রশ্ন আসছে...'}
                     </span>
                   </span>
                 </div>
@@ -1148,8 +1160,8 @@ export const QuizGame: React.FC<QuizGameProps> = ({
                   <AlertCircle className="w-4 h-4 text-amber-400" />
                   <span>
                     {isEn
-                      ? 'Select an option within 5 seconds'
-                      : '৫ সেকেন্ডের মধ্যে উপরে যেকোনো একটি অপশন নির্বাচন করুন'}
+                      ? 'Select an option within 10 seconds'
+                      : '১০ সেকেন্ডের মধ্যে উপরে যেকোনো একটি অপশন নির্বাচন করুন'}
                   </span>
                 </div>
                 {liveError && mode === 'live' && (

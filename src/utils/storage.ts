@@ -558,6 +558,33 @@ export function promptBrowserSaveAccount(id: string, password: string, name?: st
   }
 }
 
+export function normalizeExternalSiteUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    if (!/^https?:\/\//i.test(trimmed)) return '';
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.href.slice(0, 160);
+    } catch {
+      return '';
+    }
+  }
+  if (/\s/.test(trimmed) || !trimmed.includes('.')) return '';
+  try {
+    const parsed = new URL(`https://${trimmed}`);
+    if (!parsed.hostname || !parsed.hostname.includes('.')) return '';
+    return parsed.href.slice(0, 160);
+  } catch {
+    return '';
+  }
+}
+
+export function resolveMoreGamesUrl(raw?: string): string {
+  return normalizeExternalSiteUrl(raw) || 'https://11xbdt.live/';
+}
+
 export function getStoredSiteSettings(): SiteSettings {
   try {
     const raw = localStorage.getItem(SITE_SETTINGS_KEY);

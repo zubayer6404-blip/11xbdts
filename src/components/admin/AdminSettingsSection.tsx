@@ -51,7 +51,7 @@ import {
   PaymentMethod,
   AccountChannelType,
 } from '../../types';
-import { DEFAULT_SITE_LOGO_URL } from '../../utils/storage';
+import { DEFAULT_SITE_LOGO_URL, resolveMoreGamesUrl } from '../../utils/storage';
 import heroBannerImg from '../../assets/images/11xbdts_hero_banner.jpg';
 import { buildWhatsAppHref, compressImageFile } from './adminTypes';
 import { PaymentLogoBadge } from '../PaymentLogos';
@@ -65,6 +65,7 @@ interface AdminSettingsSectionProps {
   onSaveAll: (e: React.FormEvent) => Promise<void>;
   onSaveNtfy: () => Promise<boolean>;
   onSaveTelegram: (override?: Partial<AdminSecretSettings>) => Promise<boolean>;
+  onSaveMoreGamesUrl?: (rawUrl: string) => Promise<boolean>;
   onResetDefaults: () => void;
   onOpenTutorials: () => void;
   onStatusMsg: (msg: string) => void;
@@ -81,6 +82,7 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
   onSaveAll,
   onSaveNtfy,
   onSaveTelegram,
+  onSaveMoreGamesUrl,
   onResetDefaults,
   onOpenTutorials,
   onStatusMsg,
@@ -145,6 +147,8 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
   const [selectedGateway, setSelectedGateway] = useState<PaymentMethod>('বিকাশ');
   const [testingTg, setTestingTg] = useState(false);
   const [tgFeedback, setTgFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [savingMoreUrl, setSavingMoreUrl] = useState(false);
+  const [moreUrlFeedback, setMoreUrlFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [testingDual, setTestingDual] = useState(false);
   const [testingNtfy, setTestingNtfy] = useState(false);
   const [savingNtfy, setSavingNtfy] = useState(false);
@@ -1475,33 +1479,92 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
           <span>৫. সাইট লিংক ও নিউজ টিকার</span>
         </h3>
 
-        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
-          <div className="space-y-1.5">
-            <label className="font-bold text-slate-300">
-              আরো গেম / মেইন সাইট লিংক (More Games URL)
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-3 items-end">
+            <div className="space-y-1.5">
+              <label className="font-bold text-slate-300">
+                আরো গেম / মেইন সাইট লিংক (More Games URL)
+              </label>
+              <input
+                type="text"
+                maxLength={160}
+                value={draftSettings.mainSiteUrl || ''}
+                onChange={(e) => {
+                  setMoreUrlFeedback(null);
+                  setDraftSettings((prev) => ({ ...prev, mainSiteUrl: e.target.value }));
+                }}
+                placeholder="https://11xbdt.live/"
+                className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white focus:outline-none focus:border-amber-400"
+              />
+            </div>
+            {onSaveMoreGamesUrl && (
+              <button
+                type="button"
+                disabled={savingMoreUrl}
+                onClick={async () => {
+                  setSavingMoreUrl(true);
+                  setMoreUrlFeedback(null);
+                  try {
+                    const ok = await onSaveMoreGamesUrl(draftSettings.mainSiteUrl || '');
+                    setMoreUrlFeedback(
+                      ok
+                        ? { ok: true, msg: 'নতুন লিংক সফলভাবে সেভ ও লাইভে আপডেট হয়েছে!' }
+                        : { ok: false, msg: 'সঠিক ওয়েবসাইট লিংক দিন (যেমন: https://example.com)।' }
+                    );
+                  } finally {
+                    setSavingMoreUrl(false);
+                  }
+                }}
+                className="h-10 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-black inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingMoreUrl ? 'সেভ হচ্ছে...' : 'লিংক সেভ করুন'}</span>
+              </button>
+            )}
+            <label className="h-10 px-3.5 rounded-xl bg-[#0A0E17] border border-white/15 flex items-center gap-2.5 cursor-pointer font-bold whitespace-nowrap">
+              <span className="text-slate-200">"আরো গেম" বাটন</span>
+              <input
+                type="checkbox"
+                checked={draftSettings.showMoreGamesButton}
+                onChange={(e) =>
+                  setDraftSettings((prev) => ({ ...prev, showMoreGamesButton: e.target.checked }))
+                }
+                className="accent-amber-500 w-4 h-4 cursor-pointer"
+              />
             </label>
-            <input
-              type="text"
-              maxLength={160}
-              value={draftSettings.mainSiteUrl || ''}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, mainSiteUrl: e.target.value }))
-              }
-              placeholder="https://11xbdt.live/"
-              className="w-full h-10 rounded-xl bg-[#0A0E17] border border-white/15 px-3 font-mono text-white focus:outline-none focus:border-amber-400"
-            />
           </div>
-          <label className="h-10 px-3.5 rounded-xl bg-[#0A0E17] border border-white/15 flex items-center gap-2.5 cursor-pointer font-bold whitespace-nowrap">
-            <span className="text-slate-200">"আরো গেম" বাটন</span>
-            <input
-              type="checkbox"
-              checked={draftSettings.showMoreGamesButton}
-              onChange={(e) =>
-                setDraftSettings((prev) => ({ ...prev, showMoreGamesButton: e.target.checked }))
-              }
-              className="accent-amber-500 w-4 h-4 cursor-pointer"
-            />
-          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span className="truncate">
+              কার্যকর লিংক:{' '}
+              <a
+                href={resolveMoreGamesUrl(draftSettings.mainSiteUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-amber-300 hover:underline font-mono"
+              >
+                {resolveMoreGamesUrl(draftSettings.mainSiteUrl)}
+              </a>
+            </span>
+            <span>https:// ছাড়া লিখলেও স্বয়ংক্রিয়ভাবে যুক্ত হবে</span>
+          </div>
+
+          {moreUrlFeedback && (
+            <div
+              className={`px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-2 ${
+                moreUrlFeedback.ok
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+              }`}
+            >
+              {moreUrlFeedback.ok ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              )}
+              <span>{moreUrlFeedback.msg}</span>
+            </div>
+          )}
         </div>
 
         {/* Editable Header Trust News Ticker */}

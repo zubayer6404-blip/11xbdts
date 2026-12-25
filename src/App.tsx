@@ -24,8 +24,9 @@ import {
   getEffectiveGames,
   getLastSubmittedRequestAmount,
   saveLastSubmittedRequestAmount,
+  resolveMoreGamesUrl,
 } from './utils/storage';
-import { auth } from './firebase';
+import { auth, ADMIN_EMAIL } from './firebase';
 import {
   recordGameUpdateInFirestore,
   submitDepositInFirestore,
@@ -34,9 +35,14 @@ import {
   fetchPlayerProfileFromFirestore,
   fetchTransactionsByIdsFromFirestore,
   subscribeSiteSettings,
+  adminLoadSecretsFromFirestore,
 } from './services/firestoreSync';
 import { setMuted } from './utils/audio';
-import { sendAdminAlert } from './utils/notify';
+import {
+  sendAdminAlert,
+  getNotificationStatus,
+  syncTelegramConfigToServer,
+} from './utils/notify';
 import {
   extractReferralCodeFromPath,
   readReferralCodeFromLocation,
@@ -248,10 +254,10 @@ export default function App() {
   const [sessionNotice, setSessionNotice] = useState<string>('');
   const [showMoreGamesWarning, setShowMoreGamesWarning] = useState<boolean>(false);
 
-  const safeMoreGamesUrl = React.useMemo(() => {
-    const trimmed = (siteSettings.mainSiteUrl || '').trim();
-    return /^https?:\/\//i.test(trimmed) ? trimmed : 'https://11xbdt.live/';
-  }, [siteSettings.mainSiteUrl]);
+  const safeMoreGamesUrl = React.useMemo(
+    () => resolveMoreGamesUrl(siteSettings.mainSiteUrl),
+    [siteSettings.mainSiteUrl]
+  );
 
   useEffect(() => {
     if (!showMoreGamesWarning) return;
@@ -290,6 +296,63 @@ export default function App() {
     });
     return () => unsub();
   }, []);
+
+  const tgAutoSyncLastCheckRef = useRef<number>(0);
+  const tgAutoSyncInFlightRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const isVerifiedAdmin =
+      authReady &&
+      !!firebaseUser &&
+      firebaseUser.emailVerified === true &&
+      firebaseUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    if (!isVerifiedAdmin || !firebaseUser) return;
+
+    let cancelled = false;
+    const ensureServerTelegramSynced = async (force = false) => {
+      const now = Date.now();
+      if (tgAutoSyncInFlightRef.current) return;
+      if (!force && now - tgAutoSyncLastCheckRef.current < 60_000) return;
+      tgAutoSyncInFlightRef.current = true;
+      tgAutoSyncLastCheckRef.current = now;
+      try {
+        const status = await getNotificationStatus();
+        if (cancelled || status.telegramConfigured) return;
+        const sec = await adminLoadSecretsFromFirestore();
+        if (cancelled) return;
+        const token = (sec.notifyTelegramBotToken || '').trim();
+        const chatId = (sec.notifyTelegramChatId || '').trim();
+        if (!token || !chatId) return;
+        const idToken = await firebaseUser.getIdToken().catch(() => '');
+        if (!idToken || cancelled) return;
+        await syncTelegramConfigToServer({
+          idToken,
+          token,
+          chatId,
+          enabled: siteSettings.notifyTelegramEnabled !== false,
+        });
+      } catch {
+        // Non-blocking auto-sync
+      } finally {
+        tgAutoSyncInFlightRef.current = false;
+      }
+    };
+
+    void ensureServerTelegramSynced(true);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void ensureServerTelegramSynced(false);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [authReady, firebaseUser, siteSettings.notifyTelegramEnabled]);
 
   useEffect(() => {
     setMuted(!soundEnabled);
@@ -951,7 +1014,7 @@ export default function App() {
         {(activeTab === 'more-games' || activeTab === 'vip-club') && (
           <Suspense fallback={<RouteLoadingFallback isEn={isEn} />}>
             <ExternalPortalView
-              portalUrl={siteSettings.mainSiteUrl || 'https://11xbdt.live/'}
+              portalUrl={safeMoreGamesUrl}
               hiddenGames={hiddenVipGames}
               onPlayGame={openGameRoute}
               onBackHome={() => navigateTo('home')}

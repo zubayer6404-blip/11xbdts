@@ -40,7 +40,7 @@ interface AdminAuthGateProps {
   onRequestGoogleAuth: (pending?: { username: string; password: string }) => Promise<void>;
   onRequestGoogleRedirect?: () => Promise<void>;
   onCredentialsSaved: (creds: StoredAdminPanelCredentials) => void;
-  onUnlocked: () => void;
+  onUnlocked: (creds?: { username: string; password: string }) => void;
   onBackHome: () => void;
   onGoogleSignOut: () => void;
 }
@@ -70,7 +70,13 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   const [mode, setMode] = useState<'login' | 'forgot'>('login');
 
   // Login fields
-  const [loginUser, setLoginUser] = useState('');
+  const [loginUser, setLoginUser] = useState(() => {
+    try {
+      return window.localStorage.getItem('11xbdts_admin_last_user_v1') || '';
+    } catch {
+      return '';
+    }
+  });
   const [loginPass, setLoginPass] = useState('');
   const [showLoginPass, setShowLoginPass] = useState(false);
 
@@ -133,7 +139,7 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
           setFailedCount(0);
           setLoginPass('');
           playSuccessSound();
-          onUnlocked();
+          onUnlocked({ username: pendingLogin.username.trim(), password: pendingLogin.password });
         } else {
           setLoginUser(pendingLogin.username);
           playErrorSound();
@@ -195,7 +201,7 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
       playSuccessSound();
       setSetupPass('');
       setSetupConfirm('');
-      onUnlocked();
+      onUnlocked({ username: validation.username, password: setupPass });
     } catch (err) {
       playErrorSound();
       setErrorMsg(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে।');
@@ -232,9 +238,10 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
         return;
       }
       setFailedCount(0);
+      const enteredPass = loginPass;
       setLoginPass('');
       playSuccessSound();
-      onUnlocked();
+      onUnlocked({ username: cleanUser, password: enteredPass });
     } catch {
       playErrorSound();
       setErrorMsg('Verification failed. Please try again.');

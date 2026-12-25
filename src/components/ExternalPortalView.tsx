@@ -9,6 +9,7 @@ import {
 import { MiniGame } from '../types';
 import { GameCard } from './GameCard';
 import { playClickSound } from '../utils/audio';
+import { resolveMoreGamesUrl } from '../utils/storage';
 import { useLanguage } from '../i18n/LanguageContext';
 
 interface ExternalPortalViewProps {
@@ -18,14 +19,6 @@ interface ExternalPortalViewProps {
   onBackHome: () => void;
 }
 
-function sanitizePortalUrl(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (/^https?:\/\//i.test(trimmed)) {
-    return trimmed;
-  }
-  return 'https://11xbdt.live/';
-}
-
 export const ExternalPortalView: React.FC<ExternalPortalViewProps> = ({
   portalUrl,
   hiddenGames,
@@ -33,7 +26,7 @@ export const ExternalPortalView: React.FC<ExternalPortalViewProps> = ({
   onBackHome,
 }) => {
   const { isEn } = useLanguage();
-  const safeUrl = sanitizePortalUrl(portalUrl);
+  const safeUrl = resolveMoreGamesUrl(portalUrl);
   const [viewMode, setViewMode] = useState<'portal' | 'inhouse'>('portal');
   const [iframeKey, setIframeKey] = useState(0);
   const [loading, setLoading] = useState(true);

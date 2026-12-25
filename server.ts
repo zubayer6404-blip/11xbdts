@@ -263,7 +263,7 @@ async function generateQuizBatch(
     categoryInstruction,
     `Difficulty: ${difficultyMix}.`,
     `Prioritize variety from these specific subtopics: ${focusTopics.join(' | ')}.`,
-    `Each question must be concise enough to read and answer within 5 seconds!`,
+    `Each question must be concise enough to read and answer within 10 seconds!`,
     `Avoid overly common starter questions (like largest planet Jupiter, Mount Everest location, capital of Bangladesh Dhaka, national bird Magpie-robin, etc.). Pick interesting, fresh, varied facts.`,
     excludeBlock,
     `Return ONLY the JSON array matching the requested schema.`,
